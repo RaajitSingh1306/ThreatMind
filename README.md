@@ -65,7 +65,7 @@ Given a raw network flow record or natural language security query, ThreatMind d
 ┌────────────────────────────────────────────────────────────────────────┐
 │                              DATA LAYER                                │
 │                                                                        │
-│   CICIDS2017 (~2.83M records) ──► Airflow DAG ──► PySpark/DuckDB       │
+│   CICIDS2017 (~2.83M records) ──► Airflow DAG ──► pandas/DuckDB        │
 │   Hand-written CVEs           ──► JSON load   ──► ChromaDB Vector Store│
 └───────────────────────────────────┬────────────────────────────────────┘
                                     │
@@ -132,7 +132,7 @@ Given a raw network flow record or natural language security query, ThreatMind d
 | **Groq / Together / Ollama** | Dynamic | LLM inference backends | High-speed, free-tier LLM providers for threat synthesis |
 | **MLflow** | `^2.10.0` | Experiment registry | Centralized tracking for model parameters, artifacts, and PR curves |
 | **Apache Airflow** | `^2.8.1` | Pipeline orchestration | Automated data download, validation, and training DAG workflows |
-| **PySpark / DuckDB** | `^3.5.0` / `^0.9.2` | Data transformations | PySpark for production big data; DuckDB for lightweight local development |
+| **pandas / DuckDB** | see `requirements.txt` | Data transformations | pandas cleaning; DuckDB for label statistics. PySpark is not used |
 | **PEFT / Transformers** | `^0.8.2` / `^4.37.2` | LoRA fine-tuning | Parameter-efficient fine-tuning on DistilBERT for threat text classification |
 | **FastAPI** | `^0.109.0` | REST API gateway | High-throughput async API with Pydantic schemas and OpenAPI docs |
 | **structlog** | `^24.1.0` | Structured logging | JSON structured logging routed to AWS CloudWatch |
@@ -184,12 +184,12 @@ Given a raw network flow record or natural language security query, ThreatMind d
 | Problem | Impact | How We Got Around It |
 |---|---|---|
 | **Extreme class imbalance** (BENIGN = 80% of 2.83M records) | Accuracy is dominated by BENIGN, so macro F1 is the honest metric; the rarest attack classes (Web Attack XSS, SQL Injection, Infiltration) score lowest (section 8) | Trained a **soft-voting ensemble** (XGBoost + LightGBM). It is not measurably better than its best member (section 8), and the rarest classes still score poorly; SMOTE and focal loss are on the roadmap, not done |
-| **78 raw features with inconsistent column names** | Raw CICIDS2017 CSVs had leading/trailing spaces, mixed casing, and special characters in column headers | Built `spark_transforms.py` to **programmatically rename all columns to snake_case**, cast to numeric types, and replace `inf`/`NaN` values in a single PySpark/DuckDB vectorized pass |
+| **78 raw features with inconsistent column names** | Raw CICIDS2017 CSVs had leading/trailing spaces, mixed casing, and special characters in column headers | Built `spark_transforms.py` to **programmatically rename all columns to snake_case**, cast to numeric types, and replace `inf`/`NaN` values in a single pandas pass |
 | **NVD API rate limiting** (5 req/30s without API key) | Fetching many CVEs without a key is slow; the indexed corpus here is 18 hand-written entries, so this limit was never the bottleneck | The ingester supports both the NVD API and a local `data/cve_corpus/` JSON folder; this project indexes the local corpus |
 | **Detecting attacks without labels** | Supervised classifiers only know the attack classes present in the training labels | Trained a **PyTorch Autoencoder exclusively on benign traffic** — high reconstruction error flags some attack families (volumetric DoS) but not others; see section 8 |
 | **Autoencoder threshold selection** | A too-low threshold produced floods of false positive alerts; a too-high threshold missed subtle intrusions | Set threshold at the **95th percentile of training reconstruction errors**, balancing sensitivity vs. false positive rate. Normalized anomaly scores via sigmoid: $\text{score} = 1 / (1 + \exp(-(e/\theta - 1)))$ |
 | **SHAP on ensemble was computationally slow** | The API rebuilt the explainer on every request, which dominated latency | Build the `shap.TreeExplainer` **once at startup** for the XGBoost member only — fast enough for real-time per-request API explanations |
-| **PySpark dependency too heavy for local dev** (~1GB) | Local development required installing full Java/Hadoop Spark stacks just to run transforms | Implemented a **DuckDB fallback** (`DuckDB for local dev, PySpark for production`) that runs identical SQL transforms without JVM overhead, controlled via an environment flag |
+| **Spark is overkill for 2.8M rows on one machine** | A JVM and Spark install adds setup cost for little benefit at this size | `spark_transforms.py` is a pandas pipeline; DuckDB is used for label statistics. There is no PySpark code path and no environment flag |
 
 ---
 
@@ -277,7 +277,7 @@ One sample per class; this checks the serving path, not accuracy.
 ```bash
 # raw CSVs (not in the repo) go in archive/, from the CIC-IDS2017 MachineLearningCSV download
 python src/preprocessing/spark_transforms.py --input archive/ --output data/processed/
-python src/ml/train.py --experiment-name threatmind-v2
+python src/ml/train.py
 python scripts/ae_per_class.py
 python scripts/api_check.py
 python scripts/make_results.py
@@ -295,7 +295,7 @@ threatmind/
 │       └── train_pipeline.py       # Airflow DAG: load Parquet → train models → log to MLflow
 ├── src/
 │   ├── preprocessing/
-│   │   ├── spark_transforms.py     # PySpark/DuckDB header cleanup and type-casting
+│   │   ├── spark_transforms.py     # pandas/DuckDB header cleanup and type-casting
 │   │   └── feature_engineering.py  # 11 derived packet asymmetry and density features
 │   ├── ml/
 │   │   ├── pipeline.py             # sklearn Pipeline: VotingClassifier (XGB+LGB) + SHAP
@@ -366,7 +366,7 @@ cp .env.example .env
 # Edit .env with your LLM_PROVIDER and API key
 ```
 
-### 2. Preprocess Data (DuckDB Local Mode)
+### 2. Preprocess Data
 
 ```bash
 python src/preprocessing/spark_transforms.py --input archive/ --output data/processed/
