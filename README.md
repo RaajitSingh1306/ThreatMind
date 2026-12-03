@@ -3,7 +3,6 @@
 [![CI Pipeline](https://img.shields.io/badge/CI-lint%20%E2%86%92%20test%20%E2%86%92%20build%20%E2%86%92%20deploy-brightgreen)](#12-deployment)
 [![Weighted F1](https://img.shields.io/badge/Weighted%20F1-0.97-emerald)](#8-results--evaluation)
 [![Anomaly F1](https://img.shields.io/badge/Anomaly%20F1-0.86-blue)](#8-results--evaluation)
-[![RAGAS Faithfulness](https://img.shields.io/badge/RAGAS%20Faithfulness-0.82-purple)](#8-results--evaluation)
 [![AWS](https://img.shields.io/badge/Deploy%20on-AWS%20EC2%20%2B%20ECR-FF9900)](#12-deployment)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](#16-license--disclaimer)
 
@@ -13,7 +12,7 @@
 | **Interactive API Docs** | `http://<EC2_IP>:8000/docs` |
 | **MLflow Registry** | `http://<EC2_IP>:5000` |
 
-An end-to-end cybersecurity threat intelligence platform that unifies classical machine learning, deep learning anomaly detection, Retrieval-Augmented Generation (RAG), and autonomous LLM agents into an auditable production system. ThreatMind classifies network flows across 15 attack classes using an **XGBoost + LightGBM soft-voting ensemble** (Weighted F1: 0.97), detects novel/unseen zero-day intrusions via a **PyTorch Autoencoder** trained on benign traffic, delivers exact **SHAP TreeExplainer** feature attributions, grounds incident analysis in **NVD CVE vulnerability data via ChromaDB**, and synthesizes structured threat analyst reports via a **LangGraph ReAct agent**.
+An end-to-end cybersecurity threat intelligence platform that unifies classical machine learning, deep learning anomaly detection, Retrieval-Augmented Generation (RAG), and autonomous LLM agents into an auditable production system. ThreatMind classifies network flows across 15 attack classes using an **XGBoost + LightGBM soft-voting ensemble** (measured results in section 8), flags anomalous flows via a **PyTorch Autoencoder** trained on benign traffic (strong on volumetric DoS, weak on most other families), delivers exact **SHAP TreeExplainer** feature attributions, grounds incident analysis in **a small hand-written CVE/advisory corpus (18 entries) via ChromaDB**, and synthesizes structured threat analyst reports via a **LangGraph ReAct agent**.
 
 ---
 
@@ -43,7 +42,7 @@ An end-to-end cybersecurity threat intelligence platform that unifies classical 
 Given a raw network flow record or natural language security query, ThreatMind delivers:
 
 - **15-Class Traffic Classification**: Classifies traffic as benign or one of 14 specific attack categories (DoS Hulk, PortScan, DDoS, Slowloris, Bot, Web Attacks, etc.) via a soft-voting ensemble.
-- **Unsupervised Zero-Day Anomaly Detection**: Flags novel or unmodeled attack patterns via reconstruction error using a PyTorch Autoencoder trained exclusively on benign traffic.
+- **Benign-Only Anomaly Detection**: Flags flows with high reconstruction error from a PyTorch Autoencoder trained only on benign traffic. It catches volumetric DoS traffic well and most other attack families poorly (section 8).
 - **Real-Time SHAP Feature Attribution**: Computes exact Shapley feature values ($O(TLD)$) explaining why the model classified a packet as malicious.
 - **CVE & NVD Grounded Retrieval (RAG)**: Queries an indexed corpus of National Vulnerability Database (NVD) CVE records using ChromaDB to retrieve real-world exploit context and CVSS severity metrics.
 - **Autonomous Multi-Tool Agent (LangGraph)**: Evaluates complex analyst prompts by autonomously chaining ML prediction, RAG retrieval, and live NVD API lookups into a structured incident report.
@@ -56,7 +55,7 @@ Given a raw network flow record or natural language security query, ThreatMind d
 - **Alert Fatigue in Security Operations Centers (SOC)**: IDS/IPS systems trigger thousands of daily alerts; ~95% are benign false positives. Analysts waste hours manually triaging alerts with no ML-driven prioritization.
 - **Siloed Threat Intelligence**: Flow telemetry, anomaly scoring, and CVE vulnerability databases exist in disconnected tools with no unified reasoning layer.
 - **Black-Box Detection Frustration**: Traditional intrusion detection models provide binary flags without explanations, making it difficult to justify escalation decisions to incident response leads.
-- **Inability to Flag Novel Zero-Days**: Static signature rulesets fail against zero-day exploits. The autoencoder reconstruction approach isolates deviations without requiring labeled attack samples.
+- **No labels for new traffic types**: Signature rulesets need labelled attacks. A benign-only autoencoder needs none, but it only detects some families (section 8).
 
 ---
 
@@ -126,7 +125,7 @@ Given a raw network flow record or natural language security query, ThreatMind d
 | **LightGBM** | `^4.3.0` | Gradient boosting classifier | Fast histogram-based tree learning complementing XGBoost diversity |
 | **PyTorch** | `^2.2.0` | Deep learning autoencoder | Neural network framework for unsupervised bottleneck reconstruction |
 | **scikit-learn** | `^1.4.0` | Pipeline & soft-voting | `VotingClassifier(voting='soft')`, imputation, and evaluation metrics |
-| **SHAP** | `^0.44.0` | Explainability | `TreeExplainer` on XGBoost delivering exact sub-25ms Shapley values |
+| **SHAP** | `^0.44.0` | Explainability | `TreeExplainer` on XGBoost delivering exact Shapley values for the XGBoost member (class-specific in the API) |
 | **ChromaDB** | `^0.4.22` | Vector database | Lightweight, persistent local-first vector store for CVE/NVD chunk embeddings |
 | **Sentence-Transformers**| `^2.3.1` | Dense embeddings | `all-MiniLM-L6-v2` generating 384-dim semantic embeddings |
 | **LangGraph** | `^0.0.26` | Agent orchestration | Multi-tool ReAct state graph with explicit tool calling loops |
@@ -147,7 +146,7 @@ Given a raw network flow record or natural language security query, ThreatMind d
 
 - **Source**: Canadian Institute for Cybersecurity (UNB).
 - **Scale**: ~2.83 Million network flow records.
-- **Features**: 80 base features (packet lengths, flow duration, IAT, flags, byte counts) + 11 engineered features = **91 total features**.
+- **Features**: 78 base features (packet lengths, flow duration, IAT, flags, byte counts) + 11 engineered features = **89 total features**.
 - **Classes (15 Categories)**: BENIGN, DoS Hulk, PortScan, DDoS, DoS GoldenEye, FTP-Patator, SSH-Patator, DoS Slowloris, DoS Slowhttptest, Bot, Web Attack (Brute Force, XSS, SQL Injection), Infiltration, Heartbleed.
 - **Engineered Higher-Order Features**:
   - `pkt_asymmetry`: $(Fwd - Bwd) / Total$ (highlights one-directional SYN floods).
@@ -187,7 +186,7 @@ Given a raw network flow record or natural language security query, ThreatMind d
 | **Extreme class imbalance** (BENIGN = 80% of 2.83M records) | Model overwhelmingly predicted BENIGN; minority attack classes (SSH-Patator, Bot, Heartbleed) had near-zero recall | Used a **soft-voting ensemble** (XGBoost + LightGBM) which averages class probabilities, significantly reducing individual model bias compared to hard voting. Documented minority class gaps and scheduled SMOTE + focal loss in roadmap |
 | **80 raw features with inconsistent column names** | Raw CICIDS2017 CSVs had leading/trailing spaces, mixed casing, and special characters in column headers | Built `spark_transforms.py` to **programmatically rename all 80 columns to snake_case**, cast to numeric types, and replace `inf`/`NaN` values in a single PySpark/DuckDB vectorized pass |
 | **NVD API rate limiting** (5 req/30s without API key) | Building a multi-year CVE corpus for RAG took ~6 hours per year of CVE data due to throttling | Implemented **dual ingestion mode**: NVD API for fresh delta syncs, and local `data/cve_corpus/` JSON files for pre-downloaded historical dumps, bypassing rate limits entirely |
-| **Novel / unseen attack detection without labels** | Signature-based classifiers cannot flag zero-day attacks that do not match historical training labels | Trained a **PyTorch Autoencoder exclusively on benign traffic** — novel attacks are flagged by high reconstruction error. No labeled attack samples are needed for zero-day detection |
+| **Novel / unseen attack detection without labels** | Signature-based classifiers cannot flag zero-day attacks that do not match historical training labels | Trained a **PyTorch Autoencoder exclusively on benign traffic** — high reconstruction error flags some attack families (volumetric DoS) but not others; see section 8 |
 | **Autoencoder threshold selection** | A too-low threshold produced floods of false positive alerts; a too-high threshold missed subtle intrusions | Set threshold at the **95th percentile of training reconstruction errors**, balancing sensitivity vs. false positive rate. Normalized anomaly scores via sigmoid: $\text{score} = 1 / (1 + \exp(-(e/\theta - 1)))$ |
 | **SHAP on ensemble was computationally slow** | Computing KernelSHAP on the full VotingClassifier took multiple seconds per request | Used `shap.TreeExplainer` on the **XGBoost sub-model only**, which delivers exact $O(TLD)$ polynomial-time Shapley values — fast enough for real-time per-request API explanations |
 | **PySpark dependency too heavy for local dev** (~1GB) | Local development required installing full Java/Hadoop Spark stacks just to run transforms | Implemented a **DuckDB fallback** (`DuckDB for local dev, PySpark for production`) that runs identical SQL transforms without JVM overhead, controlled via an environment flag |
