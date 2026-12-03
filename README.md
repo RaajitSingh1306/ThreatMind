@@ -322,7 +322,7 @@ threatmind/
 ├── infra/
 │   └── aws_setup.sh                # AWS S3, ECR, EC2 bootstrap script
 ├── docker-compose.yml              # Local multi-service orchestration
-├── requirements.txt                # Production dependencies
+├── requirements.txt                # Python dependencies
 └── README.md                       # Project documentation
 ```
 
@@ -493,7 +493,7 @@ Serving check: on 20 random validation rows, `/predict` agreed with the training
 ### AWS Cloud Architecture
 - **AWS S3**: `infra/aws_setup.sh` creates a bucket; no code currently reads or writes it.
 - **AWS ECR**: Docker image registry for multi-stage API containers.
-- **AWS EC2 (t3.medium)**: Production API host managed with systemd or Docker.
+- **AWS EC2 (t3.medium)**: Target host created by `infra/aws_setup.sh`; never launched.
 - **AWS CloudWatch**: A metric helper and drift detector exist in `monitoring/`; the API does not call them.
 
 ### GitHub Actions CI/CD Pipeline
@@ -506,7 +506,7 @@ Serving check: on 20 random validation rows, `/predict` agreed with the training
 
 - **[Smart Grid IDS](https://github.com/RaajitSingh1306/SmartGridIDS)**: Hybrid Isolation Forest + Random Forest intrusion detection microservice for smart grid AMI networks with sub-millisecond TreeSHAP attribution.
 - **[Credit Default Predictor](https://github.com/RaajitSingh1306/Credit-Default-Predictor)**: Machine learning classification pipeline using TreeSHAP explainability.
-- **[NSEI Daily Stock Pipeline](https://github.com/RaajitSingh1306/NSEI-Daily-Stock-Pipeline)**: Production Apache Airflow and PySpark lakehouse pipeline architecture.
+- **[NSEI Daily Stock Pipeline](https://github.com/RaajitSingh1306/NSEI-Daily-Stock-Pipeline)**: Airflow and PySpark lakehouse pipeline (separate repo; not verified here).
 - **[SEBI RAG Bot](https://github.com/RaajitSingh1306/sebi-rag-bot)**: Multi-agent system utilizing LangGraph and Qdrant vector retrieval.
 - **[Volatility Intelligence Platform](https://github.com/RaajitSingh1306/volatility-intelligence-platform)**: Time-series machine learning platform with walk-forward CV and MLflow tracking.
 
