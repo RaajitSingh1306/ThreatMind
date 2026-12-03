@@ -44,7 +44,7 @@ Given a raw network flow record or natural language security query, ThreatMind d
 - **15-Class Traffic Classification**: Classifies traffic as benign or one of 14 specific attack categories (DoS Hulk, PortScan, DDoS, Slowloris, Bot, Web Attacks, etc.) via a soft-voting ensemble.
 - **Benign-Only Anomaly Detection**: Flags flows with high reconstruction error from a PyTorch Autoencoder trained only on benign traffic. It catches volumetric DoS traffic well and most other attack families poorly (section 8).
 - **Real-Time SHAP Feature Attribution**: Computes exact Shapley feature values ($O(TLD)$) explaining why the model classified a packet as malicious.
-- **CVE & NVD Grounded Retrieval (RAG)**: Queries an indexed corpus of National Vulnerability Database (NVD) CVE records using ChromaDB to retrieve real-world exploit context and CVSS severity metrics.
+- **CVE & NVD Grounded Retrieval (RAG)**: Queries a small hand-written corpus (18 CVE and advisory entries) indexed in ChromaDB to retrieve real-world exploit context and CVSS severity metrics.
 - **Autonomous Multi-Tool Agent (LangGraph)**: Evaluates complex analyst prompts by autonomously chaining ML prediction, RAG retrieval, and live NVD API lookups into a structured incident report.
 - **LoRA Fine-Tuned NLP Classifier**: Fine-tunes DistilBERT using Parameter-Efficient Fine-Tuning (PEFT/LoRA) to classify natural language threat descriptions into top-20 Common Weakness Enumeration (CWE) categories.
 
@@ -66,7 +66,7 @@ Given a raw network flow record or natural language security query, ThreatMind d
 │                              DATA LAYER                                │
 │                                                                        │
 │   CICIDS2017 (~2.83M records) ──► Airflow DAG ──► PySpark/DuckDB       │
-│   NVD CVE Ingestion           ──► Batch API   ──► ChromaDB Vector Store│
+│   Hand-written CVEs           ──► JSON load   ──► ChromaDB Vector Store│
 └───────────────────────────────────┬────────────────────────────────────┘
                                     │
                                     ▼
@@ -86,9 +86,9 @@ Given a raw network flow record or natural language security query, ThreatMind d
 ┌────────────────────────────────────────────────────────────────────────┐
 │                           SERVING LAYER                                │
 │                                                                        │
-│   FastAPI Gateway (:8000)             TorchServe Model Engine          │
-│   ├── POST /predict                   ├── High-throughput Autoencoder  │
-│   ├── POST /agent/query               │   scoring                      │
+│   FastAPI Gateway (:8000)             In-process models                │
+│   ├── POST /predict                   ├── Pipeline + autoencoder       │
+│   ├── POST /agent/query               │   + SHAP explainer             │
 │   └── GET  /health, /metrics          └── Lifespan model caching       │
 └───────────────────────────────────┬────────────────────────────────────┘
                                     │
@@ -108,9 +108,9 @@ Given a raw network flow record or natural language security query, ThreatMind d
 ┌────────────────────────────────────────────────────────────────────────┐
 │                     INFRASTRUCTURE & CI/CD                             │
 │                                                                        │
-│   AWS Cloud: S3 (Lakehouse) + ECR (Containers) + EC2 (t3.medium API)   │
+│   AWS Cloud: ECR + EC2 deploy scripts (untested)                       │
 │   CI/CD: GitHub Actions (Lint → Test → Docker Build → ECR → EC2 Deploy)│
-│   Observability: structlog → CloudWatch Logs + KL Divergence Drift     │
+│   Observability: structlog → app logs (CloudWatch/drift not wired)     │
 └────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -158,7 +158,7 @@ Given a raw network flow record or natural language security query, ThreatMind d
 
 ### NVD CVE RAG Corpus
 
-- **Source**: National Vulnerability Database (NVD) REST API v2.0 + local threat advisory JSON files.
+- **Source**: 18 hand-written CVE/advisory entries in `data/cve_corpus/threat_intelligence_cves.json`. `src/rag/ingest.py` can also fetch from the NVD API v2.0, but the indexed corpus did not come from it.
 - **Chunking**: 512 tokens (~2,048 characters) with 64-token overlap.
 - **Embedding**: `all-MiniLM-L6-v2` (384-dimensional cosine vectors).
 - **Indexed Entities**: CVE ID, CVSS score, severity tier, CWE mapping, and exploit descriptions.
@@ -167,13 +167,13 @@ Given a raw network flow record or natural language security query, ThreatMind d
 
 ## 6. Step-by-Step Pipeline
 
-1. **Ingestion & Data Normalization (`airflow/dags/ingest_cicids.py`)**: Download raw CICIDS2017 CSVs; PySpark cleans headers to snake_case, handles NaNs, and converts labels.
+1. **Ingestion & Data Normalization (`src/preprocessing/spark_transforms.py`)**: Raw CICIDS2017 CSVs are placed in `archive/` by hand (an Airflow DAG exists but was not used here); the script cleans headers to snake_case, handles NaNs, and converts labels.
 2. **Feature Engineering (`src/preprocessing/feature_engineering.py`)**: Derive 11 higher-order asymmetric and packet density metrics; save partitioned `train.parquet` and `val.parquet`.
 3. **Ensemble & Autoencoder Training (`src/ml/train.py`)**:
    - Fit `VotingClassifier` (XGBoost + LightGBM soft voting) on full feature matrix.
    - Train PyTorch Autoencoder exclusively on benign traffic; compute 95th percentile reconstruction threshold.
    - Log parameters, classification metrics, and models to MLflow (`mlflow.db`).
-4. **CVE Knowledge Base Ingestion (`src/rag/ingest.py`)**: Query NVD API v2.0; chunk and embed CVE advisories into ChromaDB (`threatmind_cves`).
+4. **CVE Knowledge Base Ingestion (`src/rag/ingest.py`)**: Load the local CVE corpus (an NVD API fetch is also implemented) and embed it into ChromaDB (`threatmind_cves`).
 5. **LoRA Fine-Tuning (`src/finetuning/train_lora.py`)**: Fine-tune DistilBERT via PEFT/LoRA (rank=8, alpha=32) for text classification into top-20 CWE categories.
 6. **Inference & Serving (`src/serving/api.py`)**: Expose endpoints via FastAPI: `/predict` for classification + anomaly scoring + SHAP, and `/agent/query` for autonomous LangGraph ReAct investigations.
 
@@ -183,12 +183,12 @@ Given a raw network flow record or natural language security query, ThreatMind d
 
 | Problem | Impact | How We Got Around It |
 |---|---|---|
-| **Extreme class imbalance** (BENIGN = 80% of 2.83M records) | Model overwhelmingly predicted BENIGN; minority attack classes (SSH-Patator, Bot, Heartbleed) had near-zero recall | Used a **soft-voting ensemble** (XGBoost + LightGBM) which averages class probabilities, significantly reducing individual model bias compared to hard voting. Documented minority class gaps and scheduled SMOTE + focal loss in roadmap |
-| **80 raw features with inconsistent column names** | Raw CICIDS2017 CSVs had leading/trailing spaces, mixed casing, and special characters in column headers | Built `spark_transforms.py` to **programmatically rename all 80 columns to snake_case**, cast to numeric types, and replace `inf`/`NaN` values in a single PySpark/DuckDB vectorized pass |
-| **NVD API rate limiting** (5 req/30s without API key) | Building a multi-year CVE corpus for RAG took ~6 hours per year of CVE data due to throttling | Implemented **dual ingestion mode**: NVD API for fresh delta syncs, and local `data/cve_corpus/` JSON files for pre-downloaded historical dumps, bypassing rate limits entirely |
+| **Extreme class imbalance** (BENIGN = 80% of 2.83M records) | Accuracy is dominated by BENIGN, so macro F1 is the honest metric; the rarest attack classes (Web Attack XSS, SQL Injection, Infiltration) score lowest (section 8) | Trained a **soft-voting ensemble** (XGBoost + LightGBM). It is not measurably better than its best member (section 8), and the rarest classes still score poorly; SMOTE and focal loss are on the roadmap, not done |
+| **78 raw features with inconsistent column names** | Raw CICIDS2017 CSVs had leading/trailing spaces, mixed casing, and special characters in column headers | Built `spark_transforms.py` to **programmatically rename all columns to snake_case**, cast to numeric types, and replace `inf`/`NaN` values in a single PySpark/DuckDB vectorized pass |
+| **NVD API rate limiting** (5 req/30s without API key) | Fetching many CVEs without a key is slow; the indexed corpus here is 18 hand-written entries, so this limit was never the bottleneck | The ingester supports both the NVD API and a local `data/cve_corpus/` JSON folder; this project indexes the local corpus |
 | **Detecting attacks without labels** | Supervised classifiers only know the attack classes present in the training labels | Trained a **PyTorch Autoencoder exclusively on benign traffic** — high reconstruction error flags some attack families (volumetric DoS) but not others; see section 8 |
 | **Autoencoder threshold selection** | A too-low threshold produced floods of false positive alerts; a too-high threshold missed subtle intrusions | Set threshold at the **95th percentile of training reconstruction errors**, balancing sensitivity vs. false positive rate. Normalized anomaly scores via sigmoid: $\text{score} = 1 / (1 + \exp(-(e/\theta - 1)))$ |
-| **SHAP on ensemble was computationally slow** | Computing KernelSHAP on the full VotingClassifier took multiple seconds per request | Used `shap.TreeExplainer` on the **XGBoost sub-model only**, which delivers exact $O(TLD)$ polynomial-time Shapley values — fast enough for real-time per-request API explanations |
+| **SHAP on ensemble was computationally slow** | The API rebuilt the explainer on every request, which dominated latency | Build the `shap.TreeExplainer` **once at startup** for the XGBoost member only — fast enough for real-time per-request API explanations |
 | **PySpark dependency too heavy for local dev** (~1GB) | Local development required installing full Java/Hadoop Spark stacks just to run transforms | Implemented a **DuckDB fallback** (`DuckDB for local dev, PySpark for production`) that runs identical SQL transforms without JVM overhead, controlled via an environment flag |
 
 ---
@@ -316,16 +316,16 @@ threatmind/
 │   └── serving/
 │       ├── api.py                  # FastAPI: /predict, /agent/query, /health, /metrics
 │       ├── schemas.py              # Pydantic request and response schemas
-│       └── torchserve_handler.py   # TorchServe custom handler
+│       └── torchserve_handler.py   # TorchServe handler (not wired to the API)
 ├── monitoring/
-│   ├── cloudwatch_logger.py        # structlog → CloudWatch Logs
-│   └── drift_detector.py           # KL divergence prediction distribution drift detector
+│   ├── cloudwatch_logger.py        # CloudWatch metric helper (used only by the drift detector)
+│   └── drift_detector.py           # KL drift detector (unit-tested, not wired to the API)
 ├── tests/
 │   ├── unit/                       # Unit tests
 │   └── integration/                # API integration tests
 ├── docker/
 │   ├── Dockerfile.api              # Multi-stage Python 3.12 container
-│   └── Dockerfile.torchserve       # TorchServe container
+│   └── Dockerfile.torchserve       # TorchServe container (not used by compose or CI)
 ├── infra/
 │   └── aws_setup.sh                # AWS S3, ECR, EC2 bootstrap script
 ├── docker-compose.yml              # Local multi-service orchestration
@@ -441,10 +441,10 @@ uvicorn src.serving.api:app --reload --port 8000
 ## 12. Deployment
 
 ### AWS Cloud Architecture
-- **AWS S3**: Storage lake for raw CICIDS2017 Parquet and model checkpoints.
+- **AWS S3**: `infra/aws_setup.sh` creates a bucket; no code currently reads or writes it.
 - **AWS ECR**: Docker image registry for multi-stage API containers.
 - **AWS EC2 (t3.medium)**: Production API host managed with systemd or Docker.
-- **AWS CloudWatch**: Structured JSON logs and KL divergence distribution drift alerts.
+- **AWS CloudWatch**: A metric helper and drift detector exist in `monitoring/`; the API does not call them.
 
 ### GitHub Actions CI/CD Pipeline
 The repository features a 5-stage automated GitHub Actions workflow (`.github/workflows/ci_cd.yml`):
