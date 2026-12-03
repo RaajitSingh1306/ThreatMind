@@ -2,13 +2,9 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](#16-license--disclaimer)
 
-| Endpoint | URL / Target |
-|---|---|
-| **Health Check** | `http://<EC2_IP>:8000/health` |
-| **Interactive API Docs** | `http://<EC2_IP>:8000/docs` |
-| **MLflow Registry** | `http://<EC2_IP>:5000` |
+Run it locally: `uvicorn src.serving.api:app --port 8000`, then open `http://localhost:8000/docs`. It has not been deployed to AWS.
 
-An end-to-end cybersecurity threat intelligence platform that unifies classical machine learning, deep learning anomaly detection, Retrieval-Augmented Generation (RAG), and autonomous LLM agents into an auditable production system. ThreatMind classifies network flows across 15 attack classes using an **XGBoost + LightGBM soft-voting ensemble** (measured results in section 8), flags anomalous flows via a **PyTorch Autoencoder** trained on benign traffic (strong on volumetric DoS, weak on most other families), delivers exact **SHAP TreeExplainer** feature attributions, grounds incident analysis in **a small hand-written CVE/advisory corpus (18 entries) via ChromaDB**, and synthesizes structured threat analyst reports via a **LangGraph ReAct agent**.
+An end-to-end cybersecurity threat intelligence platform that unifies classical machine learning, deep learning anomaly detection, Retrieval-Augmented Generation (RAG), and autonomous LLM agents into one end-to-end portfolio system. ThreatMind classifies network flows across 15 attack classes using an **XGBoost + LightGBM soft-voting ensemble** (measured results in section 8), flags anomalous flows via a **PyTorch Autoencoder** trained on benign traffic (strong on volumetric DoS, weak on most other families), delivers exact **SHAP TreeExplainer** attributions for the XGBoost member, grounds incident analysis in **a small hand-written CVE/advisory corpus (18 entries) via ChromaDB**, and synthesizes structured threat analyst reports via a **LangGraph ReAct agent**.
 
 ---
 
@@ -123,7 +119,7 @@ Given a raw network flow record or natural language security query, ThreatMind d
 | **scikit-learn** | see `requirements.txt` | Pipeline & soft-voting | `VotingClassifier(voting='soft')`, imputation, and evaluation metrics |
 | **SHAP** | see `requirements.txt` | Explainability | `TreeExplainer` on XGBoost delivering exact Shapley values for the XGBoost member (class-specific in the API) |
 | **ChromaDB** | see `requirements.txt` | Vector database | Lightweight, persistent local-first vector store for CVE/NVD chunk embeddings |
-| **Sentence-Transformers**| `^2.3.1` | Dense embeddings | `all-MiniLM-L6-v2` generating 384-dim semantic embeddings |
+| **Sentence-Transformers**| see `requirements.txt` | Dense embeddings | `all-MiniLM-L6-v2` generating 384-dim semantic embeddings |
 | **LangGraph** | see `requirements.txt` | Agent orchestration | Multi-tool ReAct state graph with explicit tool calling loops |
 | **Groq / Together / Ollama** | Dynamic | LLM inference backends | High-speed, free-tier LLM providers for threat synthesis |
 | **MLflow** | see `requirements.txt` | Experiment registry | Centralized tracking for model parameters, artifacts, and PR curves |
