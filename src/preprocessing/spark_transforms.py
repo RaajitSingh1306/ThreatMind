@@ -116,9 +116,9 @@ LABEL_MAP = {
     "DoS slowloris": 7,
     "DoS Slowhttptest": 8,
     "Bot": 9,
-    "Web Attack \x96 Brute Force": 10,
-    "Web Attack \x96 XSS": 11,
-    "Web Attack \x96 Sql Injection": 12,
+    "Web Attack - Brute Force": 10,
+    "Web Attack - XSS": 11,
+    "Web Attack - Sql Injection": 12,
     "Infiltration": 13,
     "Heartbleed": 14,
 }
@@ -140,7 +140,13 @@ def _clean_df(df: pd.DataFrame) -> pd.DataFrame:
     df = df.rename(columns=RENAME_MAP)
 
     # Encode label
-    df["label"] = df["label"].str.strip()
+    # Any non-ASCII dash variant (\x96, U+FFFD, en dash) becomes " - "
+    df["label"] = (
+        df["label"]
+        .astype(str)
+        .str.replace(r"\s*[^\x20-\x7e]+\s*", " - ", regex=True)
+        .str.strip()
+    )
     df["label_str"] = df["label"]
     df["label"] = df["label"].map(LABEL_MAP).fillna(-1).astype(int)
     df = df[df["label"] >= 0].copy()  # drop unknown labels

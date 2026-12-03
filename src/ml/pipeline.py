@@ -81,6 +81,8 @@ def build_pipeline(n_classes: int = 15, n_jobs: int = -1) -> Pipeline:
             learning_rate=0.1,
             subsample=0.8,
             colsample_bytree=0.8,
+            reg_lambda=1.0,  # stable config; default settings diverged on the 15-class data
+            min_child_weight=1.0,
             n_jobs=n_jobs,
             random_state=42,
             verbose=-1,
@@ -103,11 +105,21 @@ def build_pipeline(n_classes: int = 15, n_jobs: int = -1) -> Pipeline:
     return pipeline
 
 
+def build_shap_explainer(pipeline: Pipeline) -> Any:
+    """Build the TreeExplainer once (XGBoost member); reuse it across requests."""
+    clf = pipeline.named_steps["classifier"]
+    if hasattr(clf, "named_estimators_"):
+        return shap.TreeExplainer(clf.named_estimators_["xgb"])
+    return shap.TreeExplainer(clf)
+
+
 def get_shap_top_features(
     pipeline: Pipeline,
     X_sample: np.ndarray,
     feature_names: list[str],
     top_n: int = 10,
+    explainer: Any = None,
+    class_index: int | None = None,
 ) -> list[dict[str, Any]]:
     """
     Compute SHAP values for a single sample using the XGBoost sub-model.
@@ -128,7 +140,8 @@ def get_shap_top_features(
     # Transform through imputer + scaler only
     X_transformed = pipeline[:-1].transform(X_sample)
 
-    explainer = shap.TreeExplainer(xgb_model)
+    if explainer is None:
+        explainer = shap.TreeExplainer(xgb_model)
     shap_values = explainer.shap_values(X_transformed)
 
     # Newer SHAP (>=0.44) returns ndarray of shape:
@@ -136,7 +149,9 @@ def get_shap_top_features(
     #   (n_samples, n_features, n_classes) for multi-class
     # Older SHAP returns a list of per-class arrays.
     sv = np.array(shap_values) if not isinstance(shap_values, np.ndarray) else shap_values
-    if sv.ndim == 3:
+    if sv.ndim == 3 and class_index is not None:
+        mean_shap_1d = sv[0, :, class_index]  # signed SHAP for the predicted class
+    elif sv.ndim == 3:
         # (n_samples, n_features, n_classes) → mean |shap| across classes
         mean_shap_1d = np.mean(np.abs(sv[0]), axis=-1)  # shape: (n_features,)
     elif sv.ndim == 2:
@@ -149,7 +164,7 @@ def get_shap_top_features(
         mean_shap_1d = np.mean(sv_stack, axis=-1)
 
     assert mean_shap_1d.ndim == 1, f"Expected 1D mean_shap, got shape {mean_shap_1d.shape}"
-    sorted_indices = list(np.argsort(mean_shap_1d)[::-1][:top_n])
+    sorted_indices = list(np.argsort(np.abs(mean_shap_1d))[::-1][:top_n])
 
     return [
         {

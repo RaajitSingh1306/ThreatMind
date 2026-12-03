@@ -1,0 +1,88 @@
+{
+  "python": "3.15.2",
+  "note": "raw CICIDS fields only; engineered features computed by the API",
+  "cases": [
+    {
+      "true_label": 0,
+      "status": 200,
+      "pred": "BENIGN",
+      "confidence": 1.0,
+      "anomaly_score": 0.2716,
+      "is_anomaly": false,
+      "top_shap": [
+        "avg_pkt_size",
+        "byte_asymmetry",
+        "flow_iat_min"
+      ],
+      "ms": 904.8
+    },
+    {
+      "true_label": 1,
+      "status": 200,
+      "pred": "DoS Hulk",
+      "confidence": 1.0,
+      "anomaly_score": 1.0,
+      "is_anomaly": true,
+      "top_shap": [
+        "init_win_bytes_bwd",
+        "idle_min",
+        "bwd_pkt_len_std"
+      ],
+      "ms": 327.3
+    },
+    {
+      "true_label": 2,
+      "status": 200,
+      "pred": "PortScan",
+      "confidence": 1.0,
+      "anomaly_score": 0.3945,
+      "is_anomaly": false,
+      "top_shap": [
+        "init_win_bytes_fwd",
+        "byte_asymmetry",
+        "total_len_fwd_packets"
+      ],
+      "ms": 393.5
+    },
+    {
+      "true_label": 10,
+      "status": 200,
+      "pred": "Web Attack - Brute Force",
+      "confidence": 0.811,
+      "anomaly_score": 0.2841,
+      "is_anomaly": false,
+      "top_shap": [
+        "fwd_header_ratio",
+        "flow_iat_min",
+        "fwd_iat_min"
+      ],
+      "ms": 123.9
+    },
+    {
+      "true_label": 13,
+      "status": 200,
+      "pred": "Infiltration",
+      "confidence": 0.9667,
+      "anomaly_score": 1.0,
+      "is_anomaly": true,
+      "top_shap": [
+        "bwd_iat_min",
+        "act_data_pkt_fwd",
+        "fwd_header_ratio"
+      ],
+      "ms": 330.0
+    }
+  ],
+  "health": {
+    "status": "ok",
+    "pipeline_loaded": true,
+    "autoencoder_loaded": true,
+    "rag_available": true,
+    "version": "0.1.0"
+  },
+  "latency_ms": {
+    "n": 30,
+    "p50": 54.1,
+    "p95": 68.3
+  }
+}

@@ -1,0 +1,16 @@
+label,name,n,flag_rate,auc_vs_benign
+0,BENIGN,454401,0.05,
+1,DoS Hulk,45906,0.6757,0.8938
+2,PortScan,31672,0.0257,0.7971
+3,DDoS,25806,0.6372,0.9408
+4,DoS GoldenEye,1982,0.7639,0.9619
+5,FTP-Patator,1558,0.0045,0.8564
+6,SSH-Patator,1201,0.0008,0.6748
+7,DoS slowloris,1086,0.6805,0.9377
+8,DoS Slowhttptest,1120,0.9625,0.982
+9,Bot,393,0.0229,0.6552
+10,Web Attack - Brute Force,323,0.0464,0.5716
+11,Web Attack - XSS,114,0.0351,0.5594
+12,Web Attack - SQL Injection,4,0.0,0.677
+13,Infiltration,8,0.75,0.9603
+14,Heartbleed,2,1.0,0.9992

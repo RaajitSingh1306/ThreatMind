@@ -1,18 +1,21 @@
-                          precision    recall  f1-score   support
+                            precision    recall  f1-score   support
 
-                  BENIGN       0.99      0.99      0.99    454266
-                DoS Hulk       0.94      0.95      0.95     45923
-                PortScan       0.98      0.98      0.98     31672
-                    DDoS       0.94      0.97      0.95     25806
-           DoS GoldenEye       0.86      0.24      0.38      2055
-             FTP-Patator       0.34      0.12      0.18      1567
-             SSH-Patator       0.00      0.00      0.00      1196
-           DoS slowloris       0.00      0.00      0.00      1147
-        DoS Slowhttptest       0.57      0.51      0.54      1104
-                     Bot       0.00      0.00      0.00       393
-Web Attack - Brute Force       0.00      0.00      0.00         0
-        Web Attack - XSS       0.00      0.00      0.00         0
+                    BENIGN       1.00      1.00      1.00    454401
+                  DoS Hulk       1.00      1.00      1.00     45906
+                  PortScan       0.99      1.00      1.00     31672
+                      DDoS       1.00      1.00      1.00     25806
+             DoS GoldenEye       1.00      0.99      1.00      1982
+               FTP-Patator       1.00      1.00      1.00      1558
+               SSH-Patator       1.00      1.00      1.00      1201
+             DoS slowloris       1.00      0.99      0.99      1086
+          DoS Slowhttptest       0.99      1.00      0.99      1120
+                       Bot       0.86      0.75      0.80       393
+  Web Attack - Brute Force       0.79      0.83      0.81       323
+          Web Attack - XSS       0.45      0.37      0.41       114
+Web Attack - SQL Injection       1.00      0.25      0.40         4
+              Infiltration       1.00      0.62      0.77         8
+                Heartbleed       1.00      1.00      1.00         2
 
-               micro avg       0.98      0.98      0.98    565129
-               macro avg       0.47      0.40      0.41    565129
-            weighted avg       0.97      0.98      0.97    565129
+                  accuracy                           1.00    565576
+                 macro avg       0.94      0.85      0.88    565576
+              weighted avg       1.00      1.00      1.00    565576

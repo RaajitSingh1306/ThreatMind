@@ -45,6 +45,7 @@ _pipeline = None
 _feature_names: list[str] = []
 _detector = None
 _label_names: dict[int, str] = {}
+_explainer = None  # cached TreeExplainer (XGBoost member)
 
 # Simple in-process metrics
 _metrics: dict[str, Any] = {
@@ -59,7 +60,7 @@ _metrics: dict[str, Any] = {
 # ── Startup / Shutdown ─────────────────────────────────────────────────────────
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global _pipeline, _feature_names, _detector, _label_names
+    global _pipeline, _feature_names, _detector, _label_names, _explainer
 
     model_dir = os.getenv("MODEL_DIR", "models")
 
@@ -70,6 +71,12 @@ async def lifespan(app: FastAPI):
 
         _pipeline = load_pipeline(str(pipeline_path))
         _label_names = LABEL_NAMES
+        try:
+            from src.ml.pipeline import build_shap_explainer  # noqa: PLC0415
+
+            _explainer = build_shap_explainer(_pipeline)
+        except Exception as e:
+            log.warning("SHAP explainer unavailable", error=str(e))
         log.info("Pipeline loaded", path=str(pipeline_path))
     else:
         log.warning("Pipeline not found — /predict will fail", path=str(pipeline_path))
@@ -162,7 +169,17 @@ async def predict(request_body: PredictRequest):
     # Build feature vector from request
     feat_dict = request_body.features
     if _feature_names:
-        X = np.array([[feat_dict.get(f, 0.0) for f in _feature_names]], dtype=np.float32)
+        import pandas as pd  # noqa: PLC0415
+
+        from src.preprocessing.feature_engineering import (  # noqa: PLC0415
+            ENGINEERED_FEATURES,
+            add_flow_features,
+        )
+
+        # Clients send raw CICIDS fields; engineered features are computed here.
+        base = [f for f in _feature_names if f not in ENGINEERED_FEATURES]
+        row = add_flow_features(pd.DataFrame([{f: feat_dict.get(f, 0.0) for f in base}]))
+        X = row[_feature_names].to_numpy(dtype=np.float32)
         feature_names = _feature_names
     else:
         feature_names = list(feat_dict.keys())
@@ -171,7 +188,7 @@ async def predict(request_body: PredictRequest):
     try:
         y_pred = _pipeline.predict(X)[0]
         y_proba = _pipeline.predict_proba(X)[0]
-        confidence = float(y_proba[y_pred])
+        confidence = float(y_proba[list(_pipeline.classes_).index(y_pred)])
         label = _label_names.get(int(y_pred), f"CLASS_{y_pred}")
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Prediction error: {e}") from e
@@ -181,9 +198,10 @@ async def predict(request_body: PredictRequest):
     is_anomaly = False
     if _detector is not None:
         try:
-            scores = _detector.anomaly_score(X)
+            X_ae = _pipeline[:-1].transform(X).astype(np.float32)
+            scores = _detector.anomaly_score(X_ae)
             anomaly_score = float(scores[0])
-            flags, _ = _detector.predict_anomaly(X)
+            flags, _ = _detector.predict_anomaly(X_ae)
             is_anomaly = bool(flags[0])
         except Exception as e:
             log.warning("Autoencoder error", error=str(e))
@@ -193,7 +211,14 @@ async def predict(request_body: PredictRequest):
     try:
         from src.ml.pipeline import get_shap_top_features  # noqa: PLC0415
 
-        shap_data = get_shap_top_features(_pipeline, X, feature_names, top_n=10)
+        shap_data = get_shap_top_features(
+            _pipeline,
+            X,
+            feature_names,
+            top_n=10,
+            explainer=_explainer,
+            class_index=list(_pipeline.classes_).index(y_pred),
+        )
         shap_features = [SHAPFeature(**s) for s in shap_data]
     except Exception as e:
         log.warning("SHAP error", error=str(e))
