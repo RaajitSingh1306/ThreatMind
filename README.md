@@ -137,6 +137,7 @@ Given a raw network flow record or natural language security query, ThreatMind d
 ### CICIDS2017 Benchmark Dataset
 
 - **Source**: Canadian Institute for Cybersecurity (UNB).
+- **Download**: <https://www.kaggle.com/datasets/chethuhn/network-intrusion-dataset> (not committed to this repo; place the 8 CSVs in `archive/`).
 - **Capture window**: Monday 3 July to Friday 7 July 2017 (8 CSV files). Nothing newer, so results say nothing about current traffic.
 - **Scale**: ~2.83 Million network flow records.
 - **Features**: 78 base features (packet lengths, flow duration, IAT, flags, byte counts) + 11 engineered features = **89 total features**.
@@ -268,7 +269,7 @@ One sample per class; this checks the serving path, not accuracy.
 ### Reproduce
 
 ```bash
-# raw CSVs (not in the repo) go in archive/, from the CIC-IDS2017 MachineLearningCSV download
+# raw CSVs (not in the repo) go in archive/, downloaded from https://www.kaggle.com/datasets/chethuhn/network-intrusion-dataset
 python src/preprocessing/spark_transforms.py --input archive/ --output data/processed/
 python src/ml/train.py
 python scripts/ae_per_class.py
