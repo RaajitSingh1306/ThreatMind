@@ -186,7 +186,7 @@ Given a raw network flow record or natural language security query, ThreatMind d
 | **Extreme class imbalance** (BENIGN = 80% of 2.83M records) | Model overwhelmingly predicted BENIGN; minority attack classes (SSH-Patator, Bot, Heartbleed) had near-zero recall | Used a **soft-voting ensemble** (XGBoost + LightGBM) which averages class probabilities, significantly reducing individual model bias compared to hard voting. Documented minority class gaps and scheduled SMOTE + focal loss in roadmap |
 | **80 raw features with inconsistent column names** | Raw CICIDS2017 CSVs had leading/trailing spaces, mixed casing, and special characters in column headers | Built `spark_transforms.py` to **programmatically rename all 80 columns to snake_case**, cast to numeric types, and replace `inf`/`NaN` values in a single PySpark/DuckDB vectorized pass |
 | **NVD API rate limiting** (5 req/30s without API key) | Building a multi-year CVE corpus for RAG took ~6 hours per year of CVE data due to throttling | Implemented **dual ingestion mode**: NVD API for fresh delta syncs, and local `data/cve_corpus/` JSON files for pre-downloaded historical dumps, bypassing rate limits entirely |
-| **Novel / unseen attack detection without labels** | Signature-based classifiers cannot flag zero-day attacks that do not match historical training labels | Trained a **PyTorch Autoencoder exclusively on benign traffic** — high reconstruction error flags some attack families (volumetric DoS) but not others; see section 8 |
+| **Detecting attacks without labels** | Supervised classifiers only know the attack classes present in the training labels | Trained a **PyTorch Autoencoder exclusively on benign traffic** — high reconstruction error flags some attack families (volumetric DoS) but not others; see section 8 |
 | **Autoencoder threshold selection** | A too-low threshold produced floods of false positive alerts; a too-high threshold missed subtle intrusions | Set threshold at the **95th percentile of training reconstruction errors**, balancing sensitivity vs. false positive rate. Normalized anomaly scores via sigmoid: $\text{score} = 1 / (1 + \exp(-(e/\theta - 1)))$ |
 | **SHAP on ensemble was computationally slow** | Computing KernelSHAP on the full VotingClassifier took multiple seconds per request | Used `shap.TreeExplainer` on the **XGBoost sub-model only**, which delivers exact $O(TLD)$ polynomial-time Shapley values — fast enough for real-time per-request API explanations |
 | **PySpark dependency too heavy for local dev** (~1GB) | Local development required installing full Java/Hadoop Spark stacks just to run transforms | Implemented a **DuckDB fallback** (`DuckDB for local dev, PySpark for production`) that runs identical SQL transforms without JVM overhead, controlled via an environment flag |
@@ -403,7 +403,7 @@ uvicorn src.serving.api:app --reload --port 8000
 | Method | Endpoint | Description |
 |---|---|---|
 | `GET` | `/health` | Service liveness and model loading status |
-| `GET` | `/metrics` | Operational latency metrics (p50/p95/p99) |
+| `GET` | `/metrics` | Request counts, average latency and error rate (no percentiles) |
 | `POST` | `/predict` | Multi-class classification + Autoencoder anomaly score + SHAP |
 | `POST` | `/agent/query` | LangGraph ReAct agent threat investigation |
 
@@ -473,7 +473,7 @@ The repository features a 5-stage automated GitHub Actions workflow (`.github/wo
 
 ## 15. Roadmap / Future Expansion
 
-- [ ] **SMOTE / Focal Loss Implementation**: Rebalance minority attack distributions to improve recall on rare zero-day exploits.
+- [ ] **SMOTE / Focal Loss Implementation**: Rebalance minority attack distributions to improve recall on rare attack classes (XSS, SQL injection, Infiltration).
 - [ ] **Streaming Kafka Ingestion**: Process live Zeek / Suricata network flows via Apache Kafka.
 - [ ] **MITRE ATT&CK Knowledge Graph**: Construct graph relationships linking CVE vulnerabilities to ATT&CK tactics, techniques, and procedures (TTPs).
 - [ ] **Multi-Turn Incident Investigation**: Add persistent session memory for continuous SOC analyst investigations.
