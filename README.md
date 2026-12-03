@@ -1,9 +1,5 @@
 # ThreatMind — Cybersecurity Threat Intelligence Platform
 
-[![CI Pipeline](https://img.shields.io/badge/CI-lint%20%E2%86%92%20test%20%E2%86%92%20build%20%E2%86%92%20deploy-brightgreen)](#12-deployment)
-[![Weighted F1](https://img.shields.io/badge/Weighted%20F1-0.97-emerald)](#8-results--evaluation)
-[![Anomaly F1](https://img.shields.io/badge/Anomaly%20F1-0.86-blue)](#8-results--evaluation)
-[![AWS](https://img.shields.io/badge/Deploy%20on-AWS%20EC2%20%2B%20ECR-FF9900)](#12-deployment)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](#16-license--disclaimer)
 
 | Endpoint | URL / Target |
@@ -121,22 +117,22 @@ Given a raw network flow record or natural language security query, ThreatMind d
 | Library / Tool | Version | Purpose | Rationale |
 |---|---|---|---|
 | **Python** | `>=3.11` | Core backend runtime | Modern asynchronous programming and ML stack support |
-| **XGBoost** | `^2.0.3` | Gradient boosting classifier | High-performance multi-class tree classification with GPU/multithreading |
-| **LightGBM** | `^4.3.0` | Gradient boosting classifier | Fast histogram-based tree learning complementing XGBoost diversity |
-| **PyTorch** | `^2.2.0` | Deep learning autoencoder | Neural network framework for unsupervised bottleneck reconstruction |
-| **scikit-learn** | `^1.4.0` | Pipeline & soft-voting | `VotingClassifier(voting='soft')`, imputation, and evaluation metrics |
-| **SHAP** | `^0.44.0` | Explainability | `TreeExplainer` on XGBoost delivering exact Shapley values for the XGBoost member (class-specific in the API) |
-| **ChromaDB** | `^0.4.22` | Vector database | Lightweight, persistent local-first vector store for CVE/NVD chunk embeddings |
+| **XGBoost** | see `requirements.txt` | Gradient boosting classifier | High-performance multi-class tree classification with GPU/multithreading |
+| **LightGBM** | see `requirements.txt` | Gradient boosting classifier | Fast histogram-based tree learning complementing XGBoost diversity |
+| **PyTorch** | see `requirements.txt` | Deep learning autoencoder | Neural network framework for unsupervised bottleneck reconstruction |
+| **scikit-learn** | see `requirements.txt` | Pipeline & soft-voting | `VotingClassifier(voting='soft')`, imputation, and evaluation metrics |
+| **SHAP** | see `requirements.txt` | Explainability | `TreeExplainer` on XGBoost delivering exact Shapley values for the XGBoost member (class-specific in the API) |
+| **ChromaDB** | see `requirements.txt` | Vector database | Lightweight, persistent local-first vector store for CVE/NVD chunk embeddings |
 | **Sentence-Transformers**| `^2.3.1` | Dense embeddings | `all-MiniLM-L6-v2` generating 384-dim semantic embeddings |
-| **LangGraph** | `^0.0.26` | Agent orchestration | Multi-tool ReAct state graph with explicit tool calling loops |
+| **LangGraph** | see `requirements.txt` | Agent orchestration | Multi-tool ReAct state graph with explicit tool calling loops |
 | **Groq / Together / Ollama** | Dynamic | LLM inference backends | High-speed, free-tier LLM providers for threat synthesis |
-| **MLflow** | `^2.10.0` | Experiment registry | Centralized tracking for model parameters, artifacts, and PR curves |
-| **Apache Airflow** | `^2.8.1` | Pipeline orchestration | Automated data download, validation, and training DAG workflows |
+| **MLflow** | see `requirements.txt` | Experiment registry | Centralized tracking for model parameters, artifacts, and PR curves |
+| **Apache Airflow** | see `requirements.txt` | Pipeline orchestration | Automated data download, validation, and training DAG workflows |
 | **pandas / DuckDB** | see `requirements.txt` | Data transformations | pandas cleaning; DuckDB for label statistics. PySpark is not used |
-| **PEFT / Transformers** | `^0.8.2` / `^4.37.2` | LoRA fine-tuning | Parameter-efficient fine-tuning on DistilBERT for threat text classification |
-| **FastAPI** | `^0.109.0` | REST API gateway | High-throughput async API with Pydantic schemas and OpenAPI docs |
-| **structlog** | `^24.1.0` | Structured logging | JSON structured logging routed to AWS CloudWatch |
-| **pytest** | `^8.0.0` | Automated testing | Comprehensive unit and integration test suite |
+| **PEFT / Transformers** | see `requirements.txt` | LoRA fine-tuning | Parameter-efficient fine-tuning on DistilBERT for threat text classification |
+| **FastAPI** | see `requirements.txt` | REST API gateway | High-throughput async API with Pydantic schemas and OpenAPI docs |
+| **structlog** | see `requirements.txt` | Structured logging | JSON structured logging routed to AWS CloudWatch |
+| **pytest** | see `requirements.txt` | Automated testing | Comprehensive unit and integration test suite |
 
 ---
 
