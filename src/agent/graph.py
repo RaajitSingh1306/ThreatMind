@@ -153,7 +153,7 @@ def run_agent(query: str) -> dict[str, Any]:
     # Extract CVE sources from tool outputs
     sources = []
     for msg in final_state["messages"]:
-        if hasattr(msg, "content") and isinstance(msg.content, str):
+        if getattr(msg, "type", "") == "tool" and isinstance(msg.content, str):
             import re  # noqa: PLC0415
 
             sources.extend(re.findall(r"CVE-\d{4}-\d+", msg.content))

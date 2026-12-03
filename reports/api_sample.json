@@ -1,0 +1,166 @@
+{
+  "timestamp_utc": "2026-12-03T08:20:22+00:00",
+  "environment": {
+    "python": "3.15.2",
+    "scikit-learn": "1.9.1",
+    "xgboost": "3.4.1",
+    "lightgbm": "4.7.0",
+    "fastapi": "0.165.0"
+  },
+  "val_file": "data/processed/val.parquet",
+  "val_row_index": 5,
+  "true_label": "PortScan",
+  "health": {
+    "status": "ok",
+    "pipeline_loaded": true,
+    "autoencoder_loaded": true,
+    "rag_available": true,
+    "version": "0.1.0"
+  },
+  "request": {
+    "features": {
+      "destination_port": 1984.0,
+      "flow_duration": 44.0,
+      "total_fwd_packets": 1.0,
+      "total_bwd_packets": 1.0,
+      "total_len_fwd_packets": 0.0,
+      "total_len_bwd_packets": 6.0,
+      "fwd_pkt_len_max": 0.0,
+      "fwd_pkt_len_min": 0.0,
+      "fwd_pkt_len_mean": 0.0,
+      "fwd_pkt_len_std": 0.0,
+      "bwd_pkt_len_max": 6.0,
+      "bwd_pkt_len_min": 6.0,
+      "bwd_pkt_len_mean": 6.0,
+      "bwd_pkt_len_std": 0.0,
+      "flow_bytes_per_s": 136363.6364,
+      "flow_pkts_per_s": 45454.54545,
+      "flow_iat_mean": 44.0,
+      "flow_iat_std": 0.0,
+      "flow_iat_max": 44.0,
+      "flow_iat_min": 44.0,
+      "fwd_iat_total": 0.0,
+      "fwd_iat_mean": 0.0,
+      "fwd_iat_std": 0.0,
+      "fwd_iat_max": 0.0,
+      "fwd_iat_min": 0.0,
+      "bwd_iat_total": 0.0,
+      "bwd_iat_mean": 0.0,
+      "bwd_iat_std": 0.0,
+      "bwd_iat_max": 0.0,
+      "bwd_iat_min": 0.0,
+      "fwd_psh_flags": 0.0,
+      "bwd_psh_flags": 0.0,
+      "fwd_urg_flags": 0.0,
+      "bwd_urg_flags": 0.0,
+      "fwd_header_len": 40.0,
+      "bwd_header_len": 20.0,
+      "fwd_pkts_per_s": 22727.27273,
+      "bwd_pkts_per_s": 22727.27273,
+      "min_pkt_len": 0.0,
+      "max_pkt_len": 6.0,
+      "pkt_len_mean": 2.0,
+      "pkt_len_std": 3.464101615,
+      "pkt_len_variance": 12.0,
+      "fin_flag_count": 0.0,
+      "syn_flag_count": 0.0,
+      "rst_flag_count": 0.0,
+      "psh_flag_count": 1.0,
+      "ack_flag_count": 0.0,
+      "urg_flag_count": 0.0,
+      "cwe_flag_count": 0.0,
+      "ece_flag_count": 0.0,
+      "down_up_ratio": 1.0,
+      "avg_pkt_size": 3.0,
+      "avg_fwd_segment_size": 0.0,
+      "avg_bwd_segment_size": 6.0,
+      "fwd_header_len2": 40.0,
+      "fwd_avg_bytes_bulk": 0.0,
+      "fwd_avg_pkts_bulk": 0.0,
+      "fwd_avg_bulk_rate": 0.0,
+      "bwd_avg_bytes_bulk": 0.0,
+      "bwd_avg_pkts_bulk": 0.0,
+      "bwd_avg_bulk_rate": 0.0,
+      "subflow_fwd_pkts": 1.0,
+      "subflow_fwd_bytes": 0.0,
+      "subflow_bwd_pkts": 1.0,
+      "subflow_bwd_bytes": 6.0,
+      "init_win_bytes_fwd": 29200.0,
+      "init_win_bytes_bwd": 0.0,
+      "act_data_pkt_fwd": 0.0,
+      "min_seg_size_fwd": 40.0,
+      "active_mean": 0.0,
+      "active_std": 0.0,
+      "active_max": 0.0,
+      "active_min": 0.0,
+      "idle_mean": 0.0,
+      "idle_std": 0.0,
+      "idle_max": 0.0,
+      "idle_min": 0.0
+    }
+  },
+  "response": {
+    "prediction": "PortScan",
+    "label_id": 2,
+    "confidence": 1.0,
+    "anomaly_score": 0.3676,
+    "is_anomaly": false,
+    "shap_top_features": [
+      {
+        "feature": "init_win_bytes_fwd",
+        "value": 29200.0,
+        "shap": 2.0478
+      },
+      {
+        "feature": "byte_asymmetry",
+        "value": -1.0,
+        "shap": 1.9112
+      },
+      {
+        "feature": "total_len_fwd_packets",
+        "value": 0.0,
+        "shap": 1.2743
+      },
+      {
+        "feature": "bwd_pkts_per_s",
+        "value": 22727.2734375,
+        "shap": 0.5764
+      },
+      {
+        "feature": "flow_duration",
+        "value": 44.0,
+        "shap": 0.4938
+      },
+      {
+        "feature": "flow_iat_min",
+        "value": 44.0,
+        "shap": 0.4583
+      },
+      {
+        "feature": "min_seg_size_fwd",
+        "value": 40.0,
+        "shap": 0.4342
+      },
+      {
+        "feature": "pkt_len_std",
+        "value": 3.464101552963257,
+        "shap": 0.385
+      },
+      {
+        "feature": "destination_port",
+        "value": 1984.0,
+        "shap": 0.333
+      },
+      {
+        "feature": "flow_bytes_per_s",
+        "value": 136363.640625,
+        "shap": 0.2856
+      }
+    ]
+  },
+  "parity": {
+    "n_rows": 20,
+    "label_agree": 20,
+    "max_abs_confidence_diff": 3.086235089877487e-05
+  }
+}

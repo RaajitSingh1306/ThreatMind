@@ -46,7 +46,7 @@ Given a raw network flow record or natural language security query, ThreatMind d
 - **Real-Time SHAP Feature Attribution**: Computes exact Shapley feature values ($O(TLD)$) explaining why the model classified a packet as malicious.
 - **CVE & NVD Grounded Retrieval (RAG)**: Queries a small hand-written corpus (18 CVE and advisory entries) indexed in ChromaDB to retrieve real-world exploit context and CVSS severity metrics.
 - **Autonomous Multi-Tool Agent (LangGraph)**: Evaluates complex analyst prompts by autonomously chaining ML prediction, RAG retrieval, and live NVD API lookups into a structured incident report.
-- **LoRA Fine-Tuned NLP Classifier**: Fine-tunes DistilBERT using Parameter-Efficient Fine-Tuning (PEFT/LoRA) to classify natural language threat descriptions into top-20 Common Weakness Enumeration (CWE) categories.
+- **LoRA Fine-Tuned NLP Classifier**: Training code (not run, no metrics) to fine-tune DistilBERT with PEFT/LoRA to classify threat descriptions into top-20 Common Weakness Enumeration (CWE) categories.
 
 ---
 
@@ -145,6 +145,7 @@ Given a raw network flow record or natural language security query, ThreatMind d
 ### CICIDS2017 Benchmark Dataset
 
 - **Source**: Canadian Institute for Cybersecurity (UNB).
+- **Capture window**: Monday 3 July to Friday 7 July 2017 (8 CSV files). Nothing newer, so results say nothing about current traffic.
 - **Scale**: ~2.83 Million network flow records.
 - **Features**: 78 base features (packet lengths, flow duration, IAT, flags, byte counts) + 11 engineered features = **89 total features**.
 - **Classes (15 Categories)**: BENIGN, DoS Hulk, PortScan, DDoS, DoS GoldenEye, FTP-Patator, SSH-Patator, DoS Slowloris, DoS Slowhttptest, Bot, Web Attack (Brute Force, XSS, SQL Injection), Infiltration, Heartbleed.
@@ -174,7 +175,7 @@ Given a raw network flow record or natural language security query, ThreatMind d
    - Train PyTorch Autoencoder exclusively on benign traffic; compute 95th percentile reconstruction threshold.
    - Log parameters, classification metrics, and models to MLflow (`mlflow.db`).
 4. **CVE Knowledge Base Ingestion (`src/rag/ingest.py`)**: Load the local CVE corpus (an NVD API fetch is also implemented) and embed it into ChromaDB (`threatmind_cves`).
-5. **LoRA Fine-Tuning (`src/finetuning/train_lora.py`)**: Fine-tune DistilBERT via PEFT/LoRA (rank=8, alpha=32) for text classification into top-20 CWE categories.
+5. **LoRA Fine-Tuning (`src/finetuning/train_lora.py`, code only, never run)**: Fine-tune DistilBERT via PEFT/LoRA (rank=8, alpha=32) for text classification into top-20 CWE categories.
 6. **Inference & Serving (`src/serving/api.py`)**: Expose endpoints via FastAPI: `/predict` for classification + anomaly scoring + SHAP, and `/agent/query` for autonomous LangGraph ReAct investigations.
 
 ---
@@ -291,8 +292,8 @@ python scripts/make_results.py
 threatmind/
 ├── airflow/
 │   └── dags/
-│       ├── ingest_cicids.py        # Airflow DAG: download → validate → PySpark clean → Parquet
-│       └── train_pipeline.py       # Airflow DAG: load Parquet → train models → log to MLflow
+│       ├── ingest_cicids.py        # Airflow DAG: validate → transform → features → stats (never run)
+│       └── train_pipeline.py       # Airflow DAG: older copy of train.py, never run
 ├── src/
 │   ├── preprocessing/
 │   │   ├── spark_transforms.py     # pandas/DuckDB header cleanup and type-casting
@@ -312,7 +313,7 @@ threatmind/
 │   │   └── prompts.py              # System prompts & chain-of-thought templates
 │   ├── finetuning/
 │   │   ├── lora_config.py          # LoRA hyperparameters + top-20 CWE label map
-│   │   └── train_lora.py           # PEFT LoRA fine-tuning on DistilBERT
+│   │   └── train_lora.py           # PEFT LoRA on DistilBERT (code only, never trained)
 │   └── serving/
 │       ├── api.py                  # FastAPI: /predict, /agent/query, /health, /metrics
 │       ├── schemas.py              # Pydantic request and response schemas
@@ -409,32 +410,89 @@ uvicorn src.serving.api:app --reload --port 8000
 
 ### Sample Payload (`POST /predict`)
 
+Send raw CICIDS2017 fields in CSV units (`flow_duration` is in microseconds). The API computes the 11 engineered features itself, and missing keys default to 0.0. Below: validation row 5 (true label: PortScan), first 6 of 78 fields. The full request and response are in `reports/api_sample.json`.
+
 ```json
 {
   "features": {
-    "flow_duration": 0.002,
-    "total_fwd_packets": 1,
-    "total_backward_packets": 0,
-    "pkt_asymmetry": 1.0,
-    "syn_flag_count_ratio": 1.0
+    "destination_port": 1984.0,
+    "flow_duration": 44.0,
+    "total_fwd_packets": 1.0,
+    "total_bwd_packets": 1.0,
+    "total_len_fwd_packets": 0.0,
+    "total_len_bwd_packets": 6.0,
+    "...": "..."
   }
 }
 ```
 
 ### Sample Response (`POST /predict`)
 
+Produced by `scripts/make_api_sample.py` on 2026-12-03 (real call through the FastAPI app, not hand-typed).
+
 ```json
 {
-  "prediction": "DoS",
-  "confidence": 0.94,
-  "anomaly_score": 0.73,
-  "is_anomaly": true,
-  "top_features": [
-    {"feature": "pkt_asymmetry", "attribution": 0.38},
-    {"feature": "syn_flag_count_ratio", "attribution": 0.29}
+  "prediction": "PortScan",
+  "label_id": 2,
+  "confidence": 1.0,
+  "anomaly_score": 0.3676,
+  "is_anomaly": false,
+  "shap_top_features": [
+    {
+      "feature": "init_win_bytes_fwd",
+      "value": 29200.0,
+      "shap": 2.0478
+    },
+    {
+      "feature": "byte_asymmetry",
+      "value": -1.0,
+      "shap": 1.9112
+    },
+    {
+      "feature": "total_len_fwd_packets",
+      "value": 0.0,
+      "shap": 1.2743
+    },
+    {
+      "feature": "bwd_pkts_per_s",
+      "value": 22727.2734375,
+      "shap": 0.5764
+    },
+    {
+      "feature": "flow_duration",
+      "value": 44.0,
+      "shap": 0.4938
+    },
+    {
+      "feature": "flow_iat_min",
+      "value": 44.0,
+      "shap": 0.4583
+    },
+    {
+      "feature": "min_seg_size_fwd",
+      "value": 40.0,
+      "shap": 0.4342
+    },
+    {
+      "feature": "pkt_len_std",
+      "value": 3.464101552963257,
+      "shap": 0.385
+    },
+    {
+      "feature": "destination_port",
+      "value": 1984.0,
+      "shap": 0.333
+    },
+    {
+      "feature": "flow_bytes_per_s",
+      "value": 136363.640625,
+      "shap": 0.2856
+    }
   ]
 }
 ```
+
+Serving check: on 20 random validation rows, `/predict` agreed with the training path on 20/20 labels (max confidence difference 0.0000).
 
 ---
 
@@ -447,7 +505,7 @@ uvicorn src.serving.api:app --reload --port 8000
 - **AWS CloudWatch**: A metric helper and drift detector exist in `monitoring/`; the API does not call them.
 
 ### GitHub Actions CI/CD Pipeline
-The repository features a 5-stage automated GitHub Actions workflow (`.github/workflows/ci_cd.yml`):
+`.github/workflows/ci_cd.yml` defines 5 stages. The ECR and EC2 stages were never run against AWS, and integration tests are not part of CI:
 `Lint (ruff)` $\rightarrow$ `Test (pytest)` $\rightarrow$ `Docker Build` $\rightarrow$ `Push ECR` $\rightarrow$ `Deploy EC2`.
 
 ---
@@ -464,10 +522,19 @@ The repository features a 5-stage automated GitHub Actions workflow (`.github/wo
 
 ## 14. Limitations & Known Issues
 
-- **Minority Attack Recall**: Rare attack types (Heartbleed, Infiltration, Web Attacks) have low sample representations in CICIDS2017, yielding lower minority recall.
-- **NVD API Rate Limits**: Unauthenticated queries to the NVD API are throttled to 5 requests per 30 seconds.
-- **Fixed Anomaly Cutoff**: The 95th percentile reconstruction error threshold is fixed; dynamic regime-adaptive cutoffs are not yet implemented.
-- **Single-Turn Agent Conversations**: The LangGraph ReAct agent evaluates queries independently; multi-turn persistent incident tracking is currently stateless.
+Read these before trusting any number in section 8.
+
+- **Optimistic evaluation**: the split is a random 80/20 shuffle with no de-duplication. CICIDS2017 contains many near-identical flows, so near-copies land in both train and validation. A split by capture day or by flow similarity was not done, and `destination_port` is a model feature (no ablation was run).
+- **Rare classes are noise**: Web Attack XSS, Web Attack SQL Injection, Infiltration, Heartbleed and Bot have few validation rows (see the support column in section 8). Their F1 is unstable, and macro F1 is the honest headline metric because BENIGN dominates accuracy.
+- **Anomaly detector is weak and untested on unseen attacks**: it is trained on benign flows only and scored on known attack classes. The README reports F1 at the deployed 95th-percentile threshold next to the validation-tuned best F1 and a flag-everything baseline (section 8). No unseen-attack (zero-day) test was run.
+- **Ensemble**: the vote is not guaranteed to beat its best member; per-member macro F1 is in `reports/run_record.json` (`member_f1_macro`). SHAP explains the XGBoost member only. LightGBM with default settings once diverged on this data; the fix is regularisation, and training logs a warning if the ensemble scores more than 0.05 macro F1 below its best member.
+- **LoRA classifier**: `src/finetuning/train_lora.py` has no accuracy or F1 computation and was never trained here. No metrics are claimed.
+- **RAG and agent**: the corpus is 18 hand-written CVE and advisory entries, RAGAS was not run, and agent answers were not evaluated. `sources` lists only CVE IDs that appear in tool outputs, not IDs the LLM wrote itself. NVD API fetching is implemented but was not used for the indexed corpus, and unauthenticated NVD requests are throttled to 5 per 30 seconds.
+- **Not production-ready**: the API has no authentication and allows all CORS origins, and `/agent/query` calls a paid LLM. `infra/aws_setup.sh` opens SSH and port 8000 to 0.0.0.0/0. Do not deploy as is.
+- **Deployment code is untested**: the ECR and EC2 stages of CI/CD were never run against AWS. TorchServe, S3 and the drift detector are not wired into the API. Integration tests are not part of CI, and the Docker smoke test passes without models because `/health` always returns `ok`.
+- **Airflow DAGs were never run**: `train_pipeline.py` is an older copy of the training logic (unscaled autoencoder input, no run record). Use `python src/ml/train.py`.
+- **Monitoring**: `/metrics` reports request counts, average latency and error rate only. No percentiles.
+- **Fixed anomaly cutoff and stateless agent**: the threshold is a fixed percentile, and each agent query is independent.
 
 ---
 
