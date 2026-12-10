@@ -1,0 +1,182 @@
+[
+  {
+    "cve_id": "CVE-2014-0160",
+    "title": "OpenSSL Heartbleed TLS Heartbeat Information Disclosure",
+    "description": "The (1) TLS and (2) DTLS implementations in OpenSSL 1.0.1 before 1.0.1g do not properly handle Heartbeat Extension packets, allowing remote attackers to obtain sensitive information from process memory via crafted packets that trigger a buffer over-read, aka the Heartbleed vulnerability. In network traffic, this is characterized by TLS heartbeat request packets specifying a payload length greater than the actual payload sent.",
+    "cwes": ["CWE-125", "CWE-119"],
+    "cvss_score": 7.5,
+    "severity": "HIGH",
+    "attack_type": "Heartbleed",
+    "mitigation": "Upgrade OpenSSL to version 1.0.1g or newer, or recompile with -DOPENSSL_NO_HEARTBEATS. Revoke and reissue compromised SSL/TLS certificates and private keys. Monitor IDS/IPS signatures for TLS heartbeat anomalies."
+  },
+  {
+    "cve_id": "CVE-2017-0144",
+    "title": "Microsoft Windows SMB Remote Code Execution (EternalBlue)",
+    "description": "A remote code execution vulnerability exists in Microsoft Server Message Block 1.0 (SMBv1) when handling specially crafted packets, allowing unauthenticated attackers to execute arbitrary code with SYSTEM privileges (MS17-010). Widely used in lateral movement, worm propagation (WannaCry, NotPetya), and network infiltration attacks.",
+    "cwes": ["CWE-119", "CWE-20"],
+    "cvss_score": 9.8,
+    "severity": "CRITICAL",
+    "attack_type": "Infiltration",
+    "mitigation": "Apply Microsoft patch MS17-010. Disable SMBv1 across all network endpoints via Group Policy or PowerShell (Disable-WindowsOptionalFeature -Online -FeatureName SMB1Protocol). Block ports 139 and 445 at firewall perimeters."
+  },
+  {
+    "cve_id": "CVE-2021-44228",
+    "title": "Apache Log4j2 JNDI Remote Code Execution (Log4Shell)",
+    "description": "Apache Log4j2 versions 2.0-beta9 through 2.15.0 (excluding security releases 2.12.2, 2.12.3, and 2.3.1) JNDI features used in configuration, log messages, and parameters do not protect against attacker controlled LDAP and other JNDI related endpoints. An attacker who can control log messages or log message parameters can execute arbitrary code loaded from LDAP servers when message lookup substitution is enabled.",
+    "cwes": ["CWE-502", "CWE-400", "CWE-20"],
+    "cvss_score": 10.0,
+    "severity": "CRITICAL",
+    "attack_type": "Infiltration / Web Attack",
+    "mitigation": "Upgrade to Log4j 2.17.1 (Java 8) or 2.12.4 (Java 7). Remove the JndiLookup class from the classpath: zip -q -d log4j-core-*.jar org/apache/logging/log4j/core/lookup/JndiLookup.class. Set log4j2.formatMsgNoLookups=true as temporary mitigation."
+  },
+  {
+    "cve_id": "CVE-2011-3192",
+    "title": "Apache HTTP Server Byte-Range Request Resource Exhaustion (Apache Killer / GoldenEye)",
+    "description": "The byte-range filter in the Apache HTTP Server 2.0.x through 2.0.64, and 2.2.x through 2.2.19 allows remote attackers to cause a denial of service (memory and CPU consumption) via a Range header that expresses multiple overlapping or large ranges, as exploited in the wild by DoS tools such as GoldenEye and ApacheKiller.",
+    "cwes": ["CWE-400", "CWE-399"],
+    "cvss_score": 7.8,
+    "severity": "HIGH",
+    "attack_type": "DoS GoldenEye",
+    "mitigation": "Upgrade to Apache HTTP Server 2.2.20 or later. Deploy mod_security rules to drop requests with more than 5 range specifiers. Use RequestHeader unset Range or LimitRequestFieldSize directives."
+  },
+  {
+    "cve_id": "CVE-2007-6750",
+    "title": "Apache HTTP Server Slowloris Partial HTTP Request Denial of Service",
+    "description": "The Apache HTTP Server 1.x and 2.x allows remote attackers to cause a denial of service (daemon starvation) via partial HTTP requests that hold server threads open indefinitely. Characterized by low-bandwidth, slow header transmission (e.g. sending headers at 10-15 second intervals) consuming all available max clients / connection worker pools.",
+    "cwes": ["CWE-400"],
+    "cvss_score": 5.0,
+    "severity": "MEDIUM",
+    "attack_type": "DoS slowloris",
+    "mitigation": "Deploy reverse proxies (Nginx, HAProxy, AWS ALB) in front of Apache. Configure mod_reqtimeout in Apache (RequestReadTimeout header=20-40,MinRate=500 body=20,MinRate=500). Enforce aggressive client connection timeouts."
+  },
+  {
+    "cve_id": "CVE-2018-15473",
+    "title": "OpenSSH Username Enumeration Vulnerability",
+    "description": "OpenSSH through 7.7 is prone to a user enumeration vulnerability due to not delaying responses for invalid user authentication requests in auth2-gss.c, auth2-hostbased.c, and auth2-pubkey.c. Attackers use tools such as Patator (SSH-Patator) to enumerate valid system usernames before launching password brute-force attacks.",
+    "cwes": ["CWE-200", "CWE-307"],
+    "cvss_score": 5.3,
+    "severity": "MEDIUM",
+    "attack_type": "SSH-Patator",
+    "mitigation": "Upgrade OpenSSH to version 7.8 or higher. Enforce multi-factor authentication (MFA) and SSH key-only authentication (PasswordAuthentication no). Deploy Fail2Ban or CrowdSec to automatically ban IP addresses exhibiting rapid failed SSH login attempts."
+  },
+  {
+    "cve_id": "CVE-2016-10009",
+    "title": "OpenSSH ssh-agent Untrusted PKCS#11 Provider Loading Remote Code Execution",
+    "description": "Untrusted PKCS#11 provider loading in ssh-agent in OpenSSH before 7.4 allows remote attackers to execute arbitrary code via forwarded agent socket connections.",
+    "cwes": ["CWE-20", "CWE-94"],
+    "cvss_score": 7.8,
+    "severity": "HIGH",
+    "attack_type": "SSH-Patator / Infiltration",
+    "mitigation": "Upgrade to OpenSSH 7.4+. Avoid agent forwarding (ssh -A) when connecting to untrusted hosts. Restrict PKCS#11 provider whitelist in ssh-agent configuration."
+  },
+  {
+    "cve_id": "CVE-2015-3306",
+    "title": "ProFTPD mod_copy Arbitrary File Copy Unauthenticated Remote Code Execution",
+    "description": "The mod_copy module in ProFTPD 1.3.5 allows remote attackers to read and write to arbitrary files via the site cpfr and site cpto commands. Commonly targeted in automated FTP attack campaigns and FTP-Patator reconnaissance.",
+    "cwes": ["CWE-284"],
+    "cvss_score": 9.8,
+    "severity": "CRITICAL",
+    "attack_type": "FTP-Patator / Infiltration",
+    "mitigation": "Upgrade to ProFTPD 1.3.5a or newer. Disable mod_copy module if not explicitly needed. Implement strict firewall rules restricting FTP port 21 access to authorized subnet ranges."
+  },
+  {
+    "cve_id": "CVE-2016-6210",
+    "title": "OpenSSH Timing Discrepancy Username Enumeration",
+    "description": "In OpenSSH through 7.2p2, an attacker can determine valid user accounts based on timing differences in password hashing calculations for existing vs non-existent accounts.",
+    "cwes": ["CWE-208", "CWE-307"],
+    "cvss_score": 5.3,
+    "severity": "MEDIUM",
+    "attack_type": "SSH-Patator",
+    "mitigation": "Update to OpenSSH 7.3 or later. Limit maximum authentication attempts per connection using MaxAuthTries 3."
+  },
+  {
+    "cve_id": "CVE-2019-11510",
+    "title": "Pulse Connect Secure SSL VPN Unauthenticated Arbitrary File Read",
+    "description": "In Pulse Connect Secure versions before 9.0R3.4, 8.3R7.1, 8.2R12.1, an unauthenticated remote attacker can send a specially crafted URI to perform arbitrary file reading, exposing session keys and VPN credentials, frequently leading to domain-wide network infiltration.",
+    "cwes": ["CWE-22"],
+    "cvss_score": 10.0,
+    "severity": "CRITICAL",
+    "attack_type": "Infiltration",
+    "mitigation": "Apply Pulse Secure patch SA44101 immediately. Revoke and rotate all active VPN sessions, certificates, and Active Directory user credentials."
+  },
+  {
+    "cve_id": "CVE-2023-48795",
+    "title": "SSH Terrapin Prefix Truncation Attack",
+    "description": "The SSH transport protocol with certain OpenSSH extensions allows remote attackers to bypass integrity checks and manipulate sequence numbers during handshake negotiation (ChaCha20-Poly1305 and CBC with Encrypt-then-MAC).",
+    "cwes": ["CWE-354", "CWE-310"],
+    "cvss_score": 5.9,
+    "severity": "MEDIUM",
+    "attack_type": "SSH-Patator / Man-in-the-Middle",
+    "mitigation": "Upgrade OpenSSH to 9.6 or later implementing strict key exchange extensions ('kex-strict-c-v00@openssh.com'). Disable chacha20-poly1305 and CBC-EtM ciphers if strict kex is unsupported."
+  },
+  {
+    "cve_id": "CVE-2020-0796",
+    "title": "Microsoft Windows SMBv3 Remote Code Execution (SMBGhost)",
+    "description": "A remote code execution vulnerability exists in the way that the Microsoft Server Message Block 3.1.1 (SMBv3) protocol handles certain requests (compressed packet decompression), allowing unauthenticated remote attackers to execute code with SYSTEM privileges on vulnerable Windows servers and clients.",
+    "cwes": ["CWE-119", "CWE-190"],
+    "cvss_score": 10.0,
+    "severity": "CRITICAL",
+    "attack_type": "Infiltration / Bot",
+    "mitigation": "Apply Microsoft security update ADV200005. Disable SMBv3 compression via PowerShell (Set-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\LanmanServer\\Parameters' DisableCompression -Type DWORD -Value 1 -Force)."
+  },
+  {
+    "cve_id": "CWE-89",
+    "title": "SQL Injection (SQLi) Vulnerability Taxonomy and Signatures",
+    "description": "SQL Injection occurs when user-supplied input is directly concatenated into dynamic SQL queries without proper sanitization or parameterization. In network traffic, characterized by URL-encoded SQL syntax (UNION SELECT, OR 1=1, SLEEP(), benchmarks) in HTTP GET parameters or POST payloads.",
+    "cwes": ["CWE-89"],
+    "cvss_score": 8.5,
+    "severity": "HIGH",
+    "attack_type": "Web Attack – Sql Injection",
+    "mitigation": "Use parameterized queries / PreparedStatements across all database drivers and ORMs. Deploy Web Application Firewalls (AWS WAF, Cloudflare WAF, ModSecurity) with OWASP Core Rule Set (CRS) SQLi rules enabled."
+  },
+  {
+    "cve_id": "CWE-79",
+    "title": "Cross-Site Scripting (XSS) Vulnerability Taxonomy and Signatures",
+    "description": "Cross-Site Scripting occurs when an application includes untrusted data in a web page without proper validation or escaping. Network signatures feature HTML tags (<script>, <img> with onerror, <svg onload>) in HTTP request parameters.",
+    "cwes": ["CWE-79"],
+    "cvss_score": 6.1,
+    "severity": "MEDIUM",
+    "attack_type": "Web Attack – XSS",
+    "mitigation": "Implement context-aware output encoding (HTML, JavaScript, CSS context escaping). Enforce strict Content Security Policy (CSP) headers: default-src 'self'; script-src 'self'. Set HttpOnly and SameSite=Strict cookies."
+  },
+  {
+    "cve_id": "ATTACK-DOS-HULK",
+    "title": "HTTP Unbearable Load King (HULK) DoS Attack Pattern",
+    "description": "HULK is a DoS tool designed to generate unique HTTP GET requests to bypass caching engines, direct proxy servers, and intrusion detection systems. It utilizes randomized User-Agent headers, referrers, and dynamic query strings (e.g. ?param=rand_val) at high concurrency to exhaust web server thread pools.",
+    "cwes": ["CWE-400"],
+    "cvss_score": 7.5,
+    "severity": "HIGH",
+    "attack_type": "DoS Hulk",
+    "mitigation": "Implement layer 7 rate limiting per IP / subnet. Deploy Cloudflare / AWS Shield / AWS WAF challenge solving (CAPTCHA / JavaScript challenge) on anomalous request bursts. Enable connection rate throttling."
+  },
+  {
+    "cve_id": "ATTACK-PORTSCAN",
+    "title": "Port Scanning and Network Reconnaissance Taxonomy",
+    "description": "Port scanning (TCP SYN stealth scan, TCP connect scan, UDP sweep, FIN/NULL/XMAS scans) sends probe packets across sequential or randomized port ranges to discover active services, operating systems, and listening daemons. Characterized by high packet rate with SYN flag set and low duration flows.",
+    "cwes": ["CWE-200"],
+    "cvss_score": 5.0,
+    "severity": "MEDIUM",
+    "attack_type": "PortScan",
+    "mitigation": "Deploy stateful host and network firewalls configured with default-deny inbound rules. Use port knocking or IP whitelisting for management ports. Implement PSAD (Port Scan Attack Detector) or Snort portscan preprocessor rules."
+  },
+  {
+    "cve_id": "ATTACK-DDOS-AMPLIFICATION",
+    "title": "Distributed Denial of Service (DDoS) Amplification & Flooding",
+    "description": "Volumetric and state exhaustion DDoS attacks generate overwhelming traffic volumes from distributed botnets (NTP/DNS/SSDP/SNMP amplification, SYN flood, ACK flood, UDP reflection). Flows display anomalous packet rates, high byte volume, and asymmetric forward-to-backward packet ratios.",
+    "cwes": ["CWE-400"],
+    "cvss_score": 8.5,
+    "severity": "HIGH",
+    "attack_type": "DDoS",
+    "mitigation": "Employ DDoS mitigation scrubbing services (AWS Shield Advanced, Cloudflare Magic Transit, Akamai Prolexic). Configure upstream BGP Anycast and flow-spec route filtering. Enable SYN cookies (net.ipv4.tcp_syncookies=1)."
+  },
+  {
+    "cve_id": "ATTACK-BOTNET-C2",
+    "title": "Botnet Command and Control (C2) Traffic Taxonomy (ARES / Mirai)",
+    "description": "Botnet traffic includes persistent beaconing to C2 infrastructure, domain generation algorithms (DGA), fast-flux DNS, periodic heartbeat packets, and command execution channels (IRC, HTTP/HTTPS, custom binary protocols). Characterized by regular flow inter-arrival intervals and consistent payload sizes.",
+    "cwes": ["CWE-94", "CWE-400"],
+    "cvss_score": 8.0,
+    "severity": "HIGH",
+    "attack_type": "Bot",
+    "mitigation": "Block known malicious C2 IP and domain lists via DNS firewall (e.g. Quad9, Cloudflare Zero Trust). Implement network egress filtering. Monitor DNS query anomalies and periodic beaconing with Zeek/Suricata."
+  }
+]

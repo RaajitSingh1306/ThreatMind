@@ -10,6 +10,7 @@ Endpoints:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import sys
@@ -247,7 +248,7 @@ async def agent_query(request_body: AgentQueryRequest):
     _metrics["agent_requests"] += 1
 
     try:
-        result = run_agent(request_body.query)
+        result = await asyncio.to_thread(run_agent, request_body.query)
     except Exception as e:
         log.error("Agent error", error=str(e))
         raise HTTPException(status_code=500, detail=f"Agent error: {e}") from e

@@ -123,14 +123,6 @@ class DriftDetector:
                 threshold=self.kl_threshold,
                 window=window_label,
             )
-            # Emit CloudWatch metric
-            try:
-                from monitoring.cloudwatch_logger import put_metric  # noqa: PLC0415
-
-                put_metric("KL_Divergence", kl, unit="None")
-                put_metric("DriftAlert", 1.0, unit="Count")
-            except Exception:
-                pass
         else:
             log.info("Drift check OK", kl_divergence=round(kl, 6), window=window_label)
 

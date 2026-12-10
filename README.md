@@ -4,6 +4,11 @@
 
 Run it locally: `uvicorn src.serving.api:app --port 8000`, then open `http://localhost:8000/docs`. It has not been deployed to AWS.
 
+**Headline results (as of 2026-12-03 run, section 8):**
+- **15-class classifier (XGBoost + LightGBM):** **0.878 Macro F1** (weighted F1 0.999, accuracy 0.9989 on 565,576 CICIDS2017 validation flows; LightGBM alone 0.897).
+- **Benign-only PyTorch Autoencoder:** **0.875 ROC-AUC** (**0.557 F1** at the deployed 95th-percentile threshold).
+- **`/predict` latency:** **54.1 ms p50** (68.3 ms p95, in-process `TestClient` including preprocessing, ensemble, autoencoder, and XGBoost `TreeExplainer`).
+
 An end-to-end cybersecurity threat intelligence platform that unifies classical machine learning, deep learning anomaly detection, Retrieval-Augmented Generation (RAG), and autonomous LLM agents into one end-to-end portfolio system. ThreatMind classifies network flows across 15 attack classes using an **XGBoost + LightGBM soft-voting ensemble** (measured results in section 8), flags anomalous flows via a **PyTorch Autoencoder** trained on benign traffic (strong on volumetric DoS, weak on most other families), delivers exact **SHAP TreeExplainer** attributions for the XGBoost member, grounds incident analysis in **a small hand-written CVE/advisory corpus (18 entries) via ChromaDB**, and synthesizes structured threat analyst reports via a **LangGraph ReAct agent**.
 
 ---
@@ -57,7 +62,7 @@ Given a raw network flow record or natural language security query, ThreatMind d
 ┌────────────────────────────────────────────────────────────────────────┐
 │                              DATA LAYER                                │
 │                                                                        │
-│   CICIDS2017 (~2.83M records) ──► Airflow DAG ──► pandas/DuckDB        │
+│   CICIDS2017 (~2.83M records) ──► CLI ETL     ──► pandas/DuckDB        │
 │   Hand-written CVEs           ──► JSON load   ──► ChromaDB Vector Store│
 └───────────────────────────────────┬────────────────────────────────────┘
                                     │
@@ -102,7 +107,7 @@ Given a raw network flow record or natural language security query, ThreatMind d
 │                                                                        │
 │   AWS Cloud: ECR + EC2 deploy scripts (untested)                       │
 │   CI/CD: GitHub Actions (Lint → Test → Docker Build → ECR → EC2 Deploy)│
-│   Observability: structlog → app logs (CloudWatch/drift not wired)     │
+│   Observability: structlog → JSON application logs (stdout)            │
 └────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -123,11 +128,10 @@ Given a raw network flow record or natural language security query, ThreatMind d
 | **LangGraph** | see `requirements.txt` | Agent orchestration | Multi-tool ReAct state graph with explicit tool calling loops |
 | **Groq / Together / Ollama** | Dynamic | LLM inference backends | High-speed, free-tier LLM providers for threat synthesis |
 | **MLflow** | see `requirements.txt` | Experiment registry | Centralized tracking for model parameters, artifacts, and PR curves |
-| **Apache Airflow** | see `requirements.txt` | Pipeline orchestration | Automated data download, validation, and training DAG workflows |
 | **pandas / DuckDB** | see `requirements.txt` | Data transformations | pandas cleaning; DuckDB for label statistics. PySpark is not used |
 | **PEFT / Transformers** | see `requirements.txt` | LoRA fine-tuning | Parameter-efficient fine-tuning on DistilBERT for threat text classification |
 | **FastAPI** | see `requirements.txt` | REST API gateway | High-throughput async API with Pydantic schemas and OpenAPI docs |
-| **structlog** | see `requirements.txt` | Structured logging | JSON structured logging routed to AWS CloudWatch |
+| **structlog** | see `requirements.txt` | Structured logging | JSON structured application logging |
 | **pytest** | see `requirements.txt` | Automated testing | Comprehensive unit and integration test suite |
 
 ---
@@ -161,7 +165,7 @@ Given a raw network flow record or natural language security query, ThreatMind d
 
 ## 6. Step-by-Step Pipeline
 
-1. **Ingestion & Data Normalization (`src/preprocessing/spark_transforms.py`)**: Raw CICIDS2017 CSVs are placed in `archive/` by hand (an Airflow DAG exists but was not used here); the script cleans headers to snake_case, handles NaNs, and converts labels.
+1. **Ingestion & Data Normalization (`src/preprocessing/spark_transforms.py`)**: Raw CICIDS2017 CSVs are placed in `archive/` by hand; the script cleans headers to snake_case, handles NaNs, and converts labels.
 2. **Feature Engineering (`src/preprocessing/feature_engineering.py`)**: Derive 11 higher-order asymmetric and packet density metrics; save partitioned `train.parquet` and `val.parquet`.
 3. **Ensemble & Autoencoder Training (`src/ml/train.py`)**:
    - Fit `VotingClassifier` (XGBoost + LightGBM soft voting) on full feature matrix.
@@ -283,10 +287,6 @@ python scripts/make_results.py
 
 ```text
 threatmind/
-├── airflow/
-│   └── dags/
-│       ├── ingest_cicids.py        # Airflow DAG: validate → transform → features → stats (never run)
-│       └── train_pipeline.py       # Airflow DAG: older copy of train.py, never run
 ├── src/
 │   ├── preprocessing/
 │   │   ├── spark_transforms.py     # pandas/DuckDB header cleanup and type-casting
@@ -309,17 +309,14 @@ threatmind/
 │   │   └── train_lora.py           # PEFT LoRA on DistilBERT (code only, never trained)
 │   └── serving/
 │       ├── api.py                  # FastAPI: /predict, /agent/query, /health, /metrics
-│       ├── schemas.py              # Pydantic request and response schemas
-│       └── torchserve_handler.py   # TorchServe handler (not wired to the API)
+│       └── schemas.py              # Pydantic request and response schemas
 ├── monitoring/
-│   ├── cloudwatch_logger.py        # CloudWatch metric helper (used only by the drift detector)
 │   └── drift_detector.py           # KL drift detector (unit-tested, not wired to the API)
 ├── tests/
 │   ├── unit/                       # Unit tests
 │   └── integration/                # API integration tests
 ├── docker/
-│   ├── Dockerfile.api              # Multi-stage Python 3.12 container
-│   └── Dockerfile.torchserve       # TorchServe container (not used by compose or CI)
+│   └── Dockerfile.api              # Multi-stage Python 3.12 container
 ├── infra/
 │   └── aws_setup.sh                # AWS S3, ECR, EC2 bootstrap script
 ├── docker-compose.yml              # Local multi-service orchestration
@@ -495,7 +492,6 @@ Serving check: on 20 random validation rows, `/predict` agreed with the training
 - **AWS S3**: `infra/aws_setup.sh` creates a bucket; no code currently reads or writes it.
 - **AWS ECR**: Docker image registry for multi-stage API containers.
 - **AWS EC2 (t3.medium)**: Target host created by `infra/aws_setup.sh`; never launched.
-- **AWS CloudWatch**: A metric helper and drift detector exist in `monitoring/`; the API does not call them.
 
 ### GitHub Actions CI/CD Pipeline
 `.github/workflows/ci_cd.yml` defines 5 stages. The ECR and EC2 stages were never run against AWS, and integration tests are not part of CI:
@@ -505,11 +501,10 @@ Serving check: on 20 random validation rows, `/predict` agreed with the training
 
 ## 13. Connected Portfolio Projects
 
-- **[Smart Grid IDS](https://github.com/RaajitSingh1306/SmartGridIDS)**: Hybrid Isolation Forest + Random Forest intrusion detection microservice for smart grid AMI networks with sub-millisecond TreeSHAP attribution.
-- **[Credit Default Predictor](https://github.com/RaajitSingh1306/Credit-Default-Predictor)**: Machine learning classification pipeline using TreeSHAP explainability.
-- **[NSEI Daily Stock Pipeline](https://github.com/RaajitSingh1306/NSEI-Daily-Stock-Pipeline)**: Airflow and PySpark lakehouse pipeline (separate repo; not verified here).
-- **[SEBI RAG Bot](https://github.com/RaajitSingh1306/sebi-rag-bot)**: Multi-agent system utilizing LangGraph and Qdrant vector retrieval.
-- **[Volatility Intelligence Platform](https://github.com/RaajitSingh1306/volatility-intelligence-platform)**: Time-series machine learning platform with walk-forward CV and MLflow tracking.
+- [Credit Default Predictor](https://github.com/RaajitSingh1306/Credit-Default-Predictor)
+- [NSEI Daily Stock Pipeline](https://github.com/RaajitSingh1306/NSEI-Daily-Stock-Pipeline)
+- [SEBI RAG Bot](https://github.com/RaajitSingh1306/sebi-rag-bot)
+- [Volatility Intelligence Platform](https://github.com/RaajitSingh1306/volatility-intelligence-platform)
 
 ---
 
@@ -524,8 +519,7 @@ Read these before trusting any number in section 8.
 - **LoRA classifier**: `src/finetuning/train_lora.py` has no accuracy or F1 computation and was never trained here. No metrics are claimed.
 - **RAG and agent**: the corpus is 18 hand-written CVE and advisory entries, RAGAS was not run, and agent answers were not evaluated. `sources` lists only CVE IDs that appear in tool outputs, not IDs the LLM wrote itself. NVD API fetching is implemented but was not used for the indexed corpus, and unauthenticated NVD requests are throttled to 5 per 30 seconds.
 - **Not production-ready**: the API has no authentication and allows all CORS origins, and `/agent/query` calls a paid LLM. `infra/aws_setup.sh` opens SSH and port 8000 to 0.0.0.0/0. Do not deploy as is.
-- **Deployment code is untested**: the ECR and EC2 stages of CI/CD were never run against AWS. TorchServe, S3 and the drift detector are not wired into the API. Integration tests are not part of CI, and the Docker smoke test passes without models because `/health` always returns `ok`.
-- **Airflow DAGs were never run**: `train_pipeline.py` is an older copy of the training logic (unscaled autoencoder input, no run record). Use `python src/ml/train.py`.
+- **Deployment code is untested**: the ECR and EC2 stages of CI/CD were never run against AWS. S3 and the drift detector are not wired into the API. Integration tests are not part of CI, and the Docker smoke test passes without models because `/health` always returns `ok`.
 - **Monitoring**: `/metrics` reports request counts, average latency and error rate only. No percentiles.
 - **Fixed anomaly cutoff and stateless agent**: the threshold is a fixed percentile, and each agent query is independent.
 

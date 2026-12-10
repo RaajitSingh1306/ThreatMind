@@ -1,0 +1,15 @@
+.git
+.env
+.env.*
+!.env.example
+venv
+.venv
+archive
+models
+models_smoke
+mlruns
+mlruns.db
+chroma_db
+__pycache__
+.pytest_cache
+.ruff_cache

@@ -20,7 +20,6 @@ env/
 # Data — never commit raw or processed data
 data/raw/
 data/processed/
-data/cve_corpus/
 data/rag_testset.json
 archive/
 
