@@ -16,8 +16,23 @@ import duckdb
 import numpy as np
 import pandas as pd
 import structlog
+from sklearn.model_selection import train_test_split
 
 log = structlog.get_logger()
+
+# Duplicate column (`Fwd Header Length.1`) and 10 zero-variance bulk/flag columns in CICIDS2017
+REDUNDANT_COLS: tuple[str, ...] = (
+    "fwd_header_len2",
+    "bwd_psh_flags",
+    "fwd_urg_flags",
+    "bwd_urg_flags",
+    "fwd_avg_bytes_bulk",
+    "fwd_avg_pkts_bulk",
+    "fwd_avg_bulk_rate",
+    "bwd_avg_bytes_bulk",
+    "bwd_avg_pkts_bulk",
+    "bwd_avg_bulk_rate",
+)
 
 # ─── Column renames (strip leading spaces, normalise to snake_case) ───────────
 LABEL_COL = " Label"
@@ -142,10 +157,7 @@ def _clean_df(df: pd.DataFrame) -> pd.DataFrame:
     # Encode label
     # Any non-ASCII dash variant (\x96, U+FFFD, en dash) becomes " - "
     df["label"] = (
-        df["label"]
-        .astype(str)
-        .str.replace(r"\s*[^\x20-\x7e]+\s*", " - ", regex=True)
-        .str.strip()
+        df["label"].astype(str).str.replace(r"\s*[^\x20-\x7e]+\s*", " - ", regex=True).str.strip()
     )
     df["label_str"] = df["label"]
     df["label"] = df["label"].map(LABEL_MAP).fillna(-1).astype(int)
@@ -165,7 +177,48 @@ def _clean_df(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def run_transforms(input_dir: str, output_dir: str) -> None:
+def deduplicate_cicids(df: pd.DataFrame, drop_redundant_cols: bool = True) -> pd.DataFrame:
+    """Ported from Smart Grid IDS cic_data.py:
+    1. Optionally drop duplicate `fwd_header_len2` and zero-variance columns.
+    2. Remove exact duplicate (features + label) rows.
+    3. Remove contradictory rows whose identical feature vector appears under multiple labels.
+    """
+    out = df.copy()
+    if drop_redundant_cols:
+        drop_now = [c for c in REDUNDANT_COLS if c in out.columns]
+        if drop_now:
+            out = out.drop(columns=drop_now)
+
+    feat_cols = [c for c in FEATURE_COLS if c in out.columns]
+    before = len(out)
+    out = out.drop_duplicates(subset=[*feat_cols, "label"]).copy()
+    exact_removed = before - len(out)
+
+    # Drop conflicting-label identical feature rows
+    if feat_cols and len(out) > 1:
+        nunique_labels = out.groupby(feat_cols, dropna=False)["label"].transform("nunique")
+        conflict_mask = nunique_labels > 1
+        conflict_removed = int(conflict_mask.sum())
+        if conflict_removed:
+            out = out.loc[~conflict_mask].copy()
+    else:
+        conflict_removed = 0
+
+    log.info(
+        "Deduplicated CICIDS flows",
+        rows_in=before,
+        exact_dups_removed=exact_removed,
+        conflicting_label_rows_removed=conflict_removed,
+        rows_out=len(out),
+    )
+    return out.reset_index(drop=True)
+
+
+def run_transforms(
+    input_dir: str,
+    output_dir: str,
+    drop_redundant_cols: bool = True,
+) -> None:
     """
     Load all CSVs from input_dir, clean & combine, write Parquet to output_dir.
     Uses DuckDB for fast column selection and label stats.
@@ -190,18 +243,24 @@ def run_transforms(input_dir: str, output_dir: str) -> None:
         log.info("Cleaned", file=f.name, rows=len(df))
 
     combined = pd.concat(frames, ignore_index=True)
+    combined = deduplicate_cicids(combined, drop_redundant_cols=drop_redundant_cols)
     log.info(
-        "Combined dataset",
+        "Combined & deduplicated dataset",
         total_rows=len(combined),
         label_dist=combined["label"].value_counts().to_dict(),
     )
 
-    # Write partitioned Parquet
-    train_frac = 0.8
-    combined = combined.sample(frac=1, random_state=42).reset_index(drop=True)
-    split_idx = int(len(combined) * train_frac)
-    train_df = combined.iloc[:split_idx]
-    val_df = combined.iloc[split_idx:]
+    # Stratified 80/20 split after deduplication (prevents duplicate flow leakage across train/val)
+    rare_counts = combined["label"].value_counts()
+    can_stratify = bool((rare_counts >= 2).all())
+    train_df, val_df = train_test_split(
+        combined,
+        test_size=0.2,
+        random_state=42,
+        stratify=combined["label"] if can_stratify else None,
+    )
+    train_df = train_df.reset_index(drop=True)
+    val_df = val_df.reset_index(drop=True)
 
     train_out = output_path / "train.parquet"
     val_out = output_path / "val.parquet"

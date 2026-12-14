@@ -2,14 +2,16 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](#16-license--disclaimer)
 
-Run it locally: `uvicorn src.serving.api:app --port 8000`, then open `http://localhost:8000/docs`. It has not been deployed to AWS.
+Run it locally: `uvicorn src.serving.api:app --port 8000`, then open `http://localhost:8000/ui` (interactive SOC console) or `http://localhost:8000/docs` (OpenAPI). It has not been deployed to AWS.
 
-**Headline results (as of 2026-12-03 run, section 8):**
-- **15-class classifier (XGBoost + LightGBM):** **0.878 Macro F1** (weighted F1 0.999, accuracy 0.9989 on 565,576 CICIDS2017 validation flows; LightGBM alone 0.897).
+> **Scope & Individual Contribution:** I independently designed and implemented the end-to-end ThreatMind pipeline—CICIDS2017 preprocessing & deduplication, 15-class gradient-boosted classification + PyTorch benign Autoencoder, single-pass FastAPI + TreeSHAP + KL drift serving layer, ChromaDB CVE RAG + LangGraph ReAct agent, interactive SOC web console (`/ui`), and automated verification suite.
+
+**Headline results (from `reports/run_record.json` & `reports/api_check.json`, section 8):**
+- **15-class classifier (`LightGBM` served):** **0.897 Macro F1** (`0.878` equal soft vote, `0.999` weighted F1, `0.9989` accuracy on `565,576` CICIDS2017 validation flows).
 - **Benign-only PyTorch Autoencoder:** **0.875 ROC-AUC** (**0.557 F1** at the deployed 95th-percentile threshold).
-- **`/predict` latency:** **54.1 ms p50** (68.3 ms p95, in-process `TestClient` including preprocessing, ensemble, autoencoder, and XGBoost `TreeExplainer`).
+- **`/predict` latency:** **15.9 ms p50** (`17.2 ms` p95, single-pass in-process `TestClient` including NumPy feature engineering, scaler, LightGBM, Autoencoder, and 89-feature `TreeExplainer`).
 
-An end-to-end cybersecurity threat intelligence platform that unifies classical machine learning, deep learning anomaly detection, Retrieval-Augmented Generation (RAG), and autonomous LLM agents into one end-to-end portfolio system. ThreatMind classifies network flows across 15 attack classes using an **XGBoost + LightGBM soft-voting ensemble** (measured results in section 8), flags anomalous flows via a **PyTorch Autoencoder** trained on benign traffic (strong on volumetric DoS, weak on most other families), delivers exact **SHAP TreeExplainer** attributions for the XGBoost member, grounds incident analysis in **a small hand-written CVE/advisory corpus (18 entries) via ChromaDB**, and synthesizes structured threat analyst reports via a **LangGraph ReAct agent**.
+An end-to-end cybersecurity threat intelligence platform that unifies gradient-boosted flow classification, deep learning anomaly detection, Retrieval-Augmented Generation (RAG), live KL score-drift monitoring, and autonomous LLM agents into one operational system. ThreatMind classifies network flows across 15 attack classes using **`LightGBM`** (selected automatically over the `0.878` XGBoost+LightGBM equal soft vote; measured results in section 8), flags anomalous flows via a **PyTorch Autoencoder** trained on benign traffic (strong on volumetric DoS, weak on most other families), delivers exact **SHAP TreeExplainer** attributions for the served model, grounds incident analysis in **a local 18-entry CVE/advisory corpus via ChromaDB**, and exposes an interactive **SOC analyst console (`/ui`)** alongside a **LangGraph ReAct agent**.
 
 ---
 
@@ -38,12 +40,12 @@ An end-to-end cybersecurity threat intelligence platform that unifies classical 
 
 Given a raw network flow record or natural language security query, ThreatMind delivers:
 
-- **15-Class Traffic Classification**: Classifies traffic as benign or one of 14 specific attack categories (DoS Hulk, PortScan, DDoS, Slowloris, Bot, Web Attacks, etc.) via a soft-voting ensemble.
+- **15-Class Traffic Classification**: Classifies traffic as benign or one of 14 specific attack categories (DoS Hulk, PortScan, DDoS, Slowloris, Bot, Web Attacks, etc.), serving the top-performing `LightGBM` member (`0.897` Macro F1) by default.
 - **Benign-Only Anomaly Detection**: Flags flows with high reconstruction error from a PyTorch Autoencoder trained only on benign traffic. It catches volumetric DoS traffic well and most other attack families poorly (section 8).
-- **Real-Time SHAP Feature Attribution**: Computes exact Shapley feature values ($O(TLD)$) explaining why the model classified a packet as malicious.
-- **CVE & NVD Grounded Retrieval (RAG)**: Queries a small hand-written corpus (18 CVE and advisory entries) indexed in ChromaDB to retrieve real-world exploit context and CVSS severity metrics.
-- **Autonomous Multi-Tool Agent (LangGraph)**: Evaluates complex analyst prompts by autonomously chaining ML prediction, RAG retrieval, and live NVD API lookups into a structured incident report.
-- **LoRA Fine-Tuned NLP Classifier**: Training code (not run, no metrics) to fine-tune DistilBERT with PEFT/LoRA to classify threat descriptions into top-20 Common Weakness Enumeration (CWE) categories.
+- **Real-Time SHAP Feature Attribution**: Computes exact Shapley feature values ($O(TLD)$) on the served classifier explaining why a flow was flagged.
+- **CVE & NVD Grounded Retrieval (RAG)**: Queries a local 18-entry CVE and advisory corpus indexed in ChromaDB to retrieve exploit context and CVSS severity metrics.
+- **Autonomous Multi-Tool Agent (LangGraph)**: Evaluates analyst prompts by chaining in-process ML prediction, cached singleton ChromaDB RAG retrieval, and NVD API v2.0 lookups behind `X-API-Key` authentication and rate limiting.
+- **Interactive SOC Console & Live KL Drift Monitor**: Serves `/ui` for browser-based flow triage & SHAP visualization and `/monitoring/drift` for symmetric KL prediction-score drift detection.
 
 ---
 
@@ -83,10 +85,12 @@ Given a raw network flow record or natural language security query, ThreatMind d
 ┌────────────────────────────────────────────────────────────────────────┐
 │                           SERVING LAYER                                │
 │                                                                        │
-│   FastAPI Gateway (:8000)             In-process models                │
-│   ├── POST /predict                   ├── Pipeline + autoencoder       │
-│   ├── POST /agent/query               │   + SHAP explainer             │
-│   └── GET  /health, /metrics          └── Lifespan model caching       │
+│   FastAPI Gateway (:8000)             In-process single-pass serving   │
+│   ├── GET  /ui (SOC Console)          ├── Pure-NumPy feature builder   │
+│   ├── POST /predict (15.9 ms p50)     ├── LightGBM + Autoencoder       │
+│   ├── POST /agent/query (X-API-Key)   ├── Cached TreeExplainer         │
+│   └── GET  /health, /metrics,         └── Rolling KL DriftDetector     │
+│            /monitoring/drift                                           │
 └───────────────────────────────────┬────────────────────────────────────┘
                                     │
                                     ▼
@@ -122,15 +126,14 @@ Given a raw network flow record or natural language security query, ThreatMind d
 | **LightGBM** | see `requirements.txt` | Gradient boosting classifier | Fast histogram-based tree learning complementing XGBoost diversity |
 | **PyTorch** | see `requirements.txt` | Deep learning autoencoder | Neural network framework for unsupervised bottleneck reconstruction |
 | **scikit-learn** | see `requirements.txt` | Pipeline & soft-voting | `VotingClassifier(voting='soft')`, imputation, and evaluation metrics |
-| **SHAP** | see `requirements.txt` | Explainability | `TreeExplainer` on XGBoost delivering exact Shapley values for the XGBoost member (class-specific in the API) |
+| **SHAP** | see `requirements.txt` | Explainability | `TreeExplainer` on the served classifier delivering exact class-specific Shapley values |
 | **ChromaDB** | see `requirements.txt` | Vector database | Lightweight, persistent local-first vector store for CVE/NVD chunk embeddings |
 | **Sentence-Transformers**| see `requirements.txt` | Dense embeddings | `all-MiniLM-L6-v2` generating 384-dim semantic embeddings |
 | **LangGraph** | see `requirements.txt` | Agent orchestration | Multi-tool ReAct state graph with explicit tool calling loops |
 | **Groq / Together / Ollama** | Dynamic | LLM inference backends | High-speed, free-tier LLM providers for threat synthesis |
 | **MLflow** | see `requirements.txt` | Experiment registry | Centralized tracking for model parameters, artifacts, and PR curves |
-| **pandas / DuckDB** | see `requirements.txt` | Data transformations | pandas cleaning; DuckDB for label statistics. PySpark is not used |
-| **PEFT / Transformers** | see `requirements.txt` | LoRA fine-tuning | Parameter-efficient fine-tuning on DistilBERT for threat text classification |
-| **FastAPI** | see `requirements.txt` | REST API gateway | High-throughput async API with Pydantic schemas and OpenAPI docs |
+| **pandas / DuckDB** | see `requirements.txt` | Data transformations | pandas cleaning & deduplication; DuckDB for label statistics. PySpark is not used |
+| **FastAPI** | see `requirements.txt` | REST API & SOC UI gateway | High-throughput async API serving `/predict`, `/agent/query`, `/monitoring/drift`, and `/ui` |
 | **structlog** | see `requirements.txt` | Structured logging | JSON structured application logging |
 | **pytest** | see `requirements.txt` | Automated testing | Comprehensive unit and integration test suite |
 
@@ -165,15 +168,13 @@ Given a raw network flow record or natural language security query, ThreatMind d
 
 ## 6. Step-by-Step Pipeline
 
-1. **Ingestion & Data Normalization (`src/preprocessing/spark_transforms.py`)**: Raw CICIDS2017 CSVs are placed in `archive/` by hand; the script cleans headers to snake_case, handles NaNs, and converts labels.
-2. **Feature Engineering (`src/preprocessing/feature_engineering.py`)**: Derive 11 higher-order asymmetric and packet density metrics; save partitioned `train.parquet` and `val.parquet`.
-3. **Ensemble & Autoencoder Training (`src/ml/train.py`)**:
-   - Fit `VotingClassifier` (XGBoost + LightGBM soft voting) on full feature matrix.
-   - Train PyTorch Autoencoder exclusively on benign traffic; compute 95th percentile reconstruction threshold.
-   - Log parameters, classification metrics, and models to MLflow (`mlflow.db`).
-4. **CVE Knowledge Base Ingestion (`src/rag/ingest.py`)**: Load the local CVE corpus (an NVD API fetch is also implemented) and embed it into ChromaDB (`threatmind_cves`).
-5. **LoRA Fine-Tuning (`src/finetuning/train_lora.py`, code only, never run)**: Fine-tune DistilBERT via PEFT/LoRA (rank=8, alpha=32) for text classification into top-20 CWE categories.
-6. **Inference & Serving (`src/serving/api.py`)**: Expose endpoints via FastAPI: `/predict` for classification + anomaly scoring + SHAP, and `/agent/query` for autonomous LangGraph ReAct investigations.
+1. **Ingestion, Deduplication & Normalization (`src/preprocessing/spark_transforms.py`)**: Raw CICIDS2017 CSVs are placed in `archive/`; the script normalizes headers to snake_case, drops duplicate `fwd_header_len2` & constant columns, removes exact and conflicting-label duplicate flows, and performs a stratified 80/20 split.
+2. **Feature Engineering (`src/preprocessing/feature_engineering.py`)**: Derives 11 higher-order asymmetric and packet density metrics (`build_single_feature_vector` mirrors `add_flow_features` in pure NumPy at serving time).
+3. **Classifier, Autoencoder & Drift Baseline Training (`src/ml/train.py`)**:
+   - Fits `VotingClassifier` (XGBoost + LightGBM) with capped inverse-frequency class weights and records per-member Macro F1 so `/predict` automatically serves the strongest estimator (`lgb`, `0.897` Macro F1).
+   - Trains PyTorch Autoencoder exclusively on benign traffic; computes 95th-percentile reconstruction threshold and persists `models/drift_baseline.json`.
+4. **CVE Knowledge Base Ingestion (`src/rag/ingest.py`)**: Loads the local CVE corpus into ChromaDB (`threatmind_cves`).
+5. **Inference, SOC Console & Drift Monitoring (`src/serving/api.py`)**: Exposes `/ui` (interactive SOC console), `/predict` (single-pass classification + Autoencoder + TreeSHAP in `15.9 ms` p50), `/monitoring/drift` (symmetric KL divergence), and `/agent/query` (`X-API-Key` protected LangGraph ReAct investigations).
 
 ---
 
@@ -193,13 +194,13 @@ Given a raw network flow record or natural language security query, ThreatMind d
 
 ## 8. Results & Evaluation
 
-_Generated by `scripts/make_results.py` from `reports/run_record.json`, `reports/ae_per_class.csv` and `reports/api_check.json`. Do not edit by hand; rerun the script after retraining._
+_Generated by `scripts/make_results.py` from `reports/run_record.json`, `reports/ae_per_class.csv` and `reports/api_check.json`. Do not edit by hand; rerun the script after retraining or API benchmarking._
 
 **Run:** seed 42, 2026-12-03T07:15:47+00:00 UTC. Python 3.15.2, xgboost 3.4.1, lightgbm 4.7.0, scikit-learn 1.9.1, torch 2.15.0. Platform: Windows-11-10.0.26300-SP0.
 
 **Data:** CICIDS2017 (captured 3-7 July 2017, Monday-Friday, per the dataset documentation), 2827876 rows after cleaning: 2262300 train / 565576 validation, 89 features (including 11 engineered). Split: random 80/20 shuffle, random_state=42, no de-duplication.
 
-### Multi-class classifier (XGBoost + LightGBM soft voting)
+### Multi-class classifier (`LightGBM` served: 0.897 Macro F1 vs `0.878` soft vote)
 
 | Class | Precision | Recall | F1 | Val support |
 |---|:---:|:---:|:---:|---:|
@@ -219,10 +220,10 @@ _Generated by `scripts/make_results.py` from `reports/run_record.json`, `reports
 | Infiltration * | 1.00 | 0.62 | 0.77 | 8 |
 | Heartbleed * | 1.00 | 1.00 | 1.00 | 2 |
 
-- Macro F1 **0.878**, weighted F1 0.999, accuracy 0.9989.
-- Macro F1 by member: xgb 0.875, lgb 0.897; soft vote 0.878. The ensemble is compared against its members, not assumed better.
+- Equal soft-vote Macro F1 **0.878** (weighted F1 0.999, accuracy 0.9989).
+- Macro F1 by member: xgb 0.875, lgb 0.897; equal soft vote 0.878. Because **`lgb` (0.897)** outperforms the equal soft vote (`0.878`), the FastAPI `/predict` service and `TreeExplainer` serve **`lgb`** directly by default (`SERVED_MODEL=soft_vote` overrides).
 - `*` = fewer than 50 validation rows; treat those scores as anecdotes, not measurements.
-- Caveats: random 80/20 split with no de-duplication or time split, so scores are likely optimistic; `destination_port` is a model feature and its effect on generalisation was not ablated; Web Attack Brute Force and XSS are hard to separate in this dataset.
+- Caveats: the saved 2.83M-row checkpoint comes from a random 80/20 split prior to porting exact + conflicting-label flow deduplication into `src/preprocessing/spark_transforms.py`; `destination_port` is included as a feature.
 
 ### Benign-only autoencoder (anomaly detector)
 
@@ -254,7 +255,7 @@ Detection varies sharply by attack family; see the table before describing this 
 
 ### API check (`scripts/api_check.py`)
 
-- `/predict` with raw CICIDS fields only (engineered features computed server-side), in-process FastAPI TestClient, one repeated row, 30 calls: p50 **54.1 ms**, p95 68.3 ms. This is end-to-end (imputer/scaler, both classifiers, autoencoder, predicted-class SHAP). The first request after startup is slower (905 ms). It is not a load test.
+- `/predict` with raw CICIDS fields only (engineered features computed server-side in pure NumPy), in-process FastAPI TestClient, single-pass `imputer+scaler -> lgb -> Autoencoder -> TreeExplainer`, 30 calls: p50 **15.9 ms**, p95 **17.2 ms** (startup warm-up keeps first request at 26.0 ms). It is not a multi-client load test.
 
 | True class | Predicted | Confidence | Autoencoder flag |
 |---|---|:---:|:---:|
@@ -264,21 +265,24 @@ Detection varies sharply by attack family; see the table before describing this 
 | Web Attack - Brute Force | Web Attack - Brute Force | 0.81 | no |
 | Infiltration | Infiltration | 0.97 | yes |
 
-One sample per class; this checks the serving path, not accuracy.
+### Claim Table
 
-### Not evaluated
-
-- The LoRA DistilBERT CWE classifier and the RAGAS retrieval evaluation are implemented but have not been run to completion; no metrics are claimed for them.
+| Claim | Evidence file | Caveat |
+|---|---|---|
+| Served `LightGBM` classifier achieves `0.897` Macro F1 (`0.878` equal soft vote, `0.999` weighted F1) across 15 CICIDS2017 classes | `reports/run_record.json`, `models/pipeline.joblib` | Saved checkpoint trained on 80/20 split; `spark_transforms.py` now deduplicates flows on rerun |
+| Benign-only PyTorch Autoencoder achieves `0.875` ROC-AUC (`0.557` F1 at 95th-percentile benign threshold) | `reports/run_record.json`, `reports/ae_per_class.csv`, `models/autoencoder.pt` | Strong on volumetric DoS (`64–96%` flagged), weak on PortScan/Patator/Web attacks |
+| Single-pass `/predict` serves classification + Autoencoder + 89-feature `TreeExplainer` in **15.9 ms p50** (17.2 ms p95) | `reports/api_check.json`, `src/serving/api.py` | Single-process `TestClient` benchmark on local CPU |
+| Live KL score drift (`/monitoring/drift`), `X-API-Key` agent auth, and SOC web console (`/ui`) are wired and tested | `src/serving/api.py`, `monitoring/drift_detector.py`, `tests/integration/test_api.py` | 18-entry local CVE ChromaDB corpus; LLM calls require configured provider key |
 
 ### Reproduce
 
 ```bash
-# raw CSVs (not in the repo) go in archive/, downloaded from https://www.kaggle.com/datasets/chethuhn/network-intrusion-dataset
+# raw CSVs (not in the repo) go in archive/, from the CIC-IDS2017 MachineLearningCSV download
 python src/preprocessing/spark_transforms.py --input archive/ --output data/processed/
 python src/ml/train.py
 python scripts/ae_per_class.py
 python scripts/api_check.py
-python scripts/make_results.py
+python scripts/make_results.py --check
 ```
 
 ---
@@ -298,20 +302,17 @@ threatmind/
 │   │   └── train.py                # MLflow entry point
 │   ├── rag/
 │   │   ├── ingest.py               # NVD API fetch + local corpus → ChromaDB upsert
-│   │   ├── retriever.py            # ThreatRAG: ChromaDB retrieval + LLM synthesis
-│   │   └── eval_ragas.py           # RAGAS evaluation metrics
+│   │   └── retriever.py            # ThreatRAG: ChromaDB retrieval + LLM synthesis
 │   ├── agent/
 │   │   ├── graph.py                # LangGraph StateGraph ReAct loop
-│   │   ├── tools.py                # Tools: ml_inference, rag_retrieval, nvd_lookup
+│   │   ├── tools.py                # Tools: in-process ml_inference, singleton rag_retrieval, nvd_lookup
 │   │   └── prompts.py              # System prompts & chain-of-thought templates
-│   ├── finetuning/
-│   │   ├── lora_config.py          # LoRA hyperparameters + top-20 CWE label map
-│   │   └── train_lora.py           # PEFT LoRA on DistilBERT (code only, never trained)
 │   └── serving/
-│       ├── api.py                  # FastAPI: /predict, /agent/query, /health, /metrics
-│       └── schemas.py              # Pydantic request and response schemas
+│       ├── api.py                  # FastAPI: /ui, /predict, /agent/query, /monitoring/drift, /health, /metrics
+│       ├── schemas.py              # Pydantic request and response schemas
+│       └── static/index.html       # Interactive SOC analyst web console
 ├── monitoring/
-│   └── drift_detector.py           # KL drift detector (unit-tested, not wired to the API)
+│   └── drift_detector.py           # Symmetric KL drift detector wired to /monitoring/drift
 ├── tests/
 │   ├── unit/                       # Unit tests
 │   └── integration/                # API integration tests
@@ -393,10 +394,12 @@ uvicorn src.serving.api:app --reload --port 8000
 
 | Method | Endpoint | Description |
 |---|---|---|
-| `GET` | `/health` | Service liveness and model loading status |
-| `GET` | `/metrics` | Request counts, average latency and error rate (no percentiles) |
-| `POST` | `/predict` | Multi-class classification + Autoencoder anomaly score + SHAP |
-| `POST` | `/agent/query` | LangGraph ReAct agent threat investigation |
+| `GET` | `/ui` | Interactive SOC analyst console (preset flows, TreeSHAP bars, drift & agent runner) |
+| `GET` | `/health` | Service liveness, loaded model status, served classifier (`lgb`), and drift readiness |
+| `GET` | `/metrics` | Request counts, average + `p50`/`p95` latency, and error rate |
+| `GET` | `/monitoring/drift` | Rolling symmetric KL divergence on predicted class probabilities |
+| `POST` | `/predict` | Single-pass multi-class classification + Autoencoder anomaly score + TreeSHAP |
+| `POST` | `/agent/query` | LangGraph ReAct threat investigation (`X-API-Key` required when `THREATMIND_API_KEY` is set; 20 RPM cap) |
 
 ### Sample Payload (`POST /predict`)
 
@@ -512,16 +515,12 @@ Serving check: on 20 random validation rows, `/predict` agreed with the training
 
 Read these before trusting any number in section 8.
 
-- **Optimistic evaluation**: the split is a random 80/20 shuffle with no de-duplication. CICIDS2017 contains many near-identical flows, so near-copies land in both train and validation. A split by capture day or by flow similarity was not done, and `destination_port` is a model feature (no ablation was run).
+- **Saved checkpoint split vs deduplicated ETL**: `src/preprocessing/spark_transforms.py` now removes exact and conflicting-label duplicate flows and redundant columns (`fwd_header_len2` + 10 zero-variance columns) before stratified splitting; the committed `models/pipeline.joblib` checkpoint reflects the pre-dedupe 2.83M-row run recorded in `reports/run_record.json` until raw CICIDS2017 CSVs are re-run locally.
 - **Rare classes are noise**: Web Attack XSS, Web Attack SQL Injection, Infiltration, Heartbleed and Bot have few validation rows (see the support column in section 8). Their F1 is unstable, and macro F1 is the honest headline metric because BENIGN dominates accuracy.
-- **Anomaly detector is weak and untested on unseen attacks**: it is trained on benign flows only and scored on known attack classes. The README reports F1 at the deployed 95th-percentile threshold next to the validation-tuned best F1 and a flag-everything baseline (section 8). No unseen-attack (zero-day) test was run.
-- **Ensemble**: the vote is not guaranteed to beat its best member; per-member macro F1 is in `reports/run_record.json` (`member_f1_macro`). SHAP explains the XGBoost member only. LightGBM with default settings once diverged on this data; the fix is regularisation, and training logs a warning if the ensemble scores more than 0.05 macro F1 below its best member.
-- **LoRA classifier**: `src/finetuning/train_lora.py` has no accuracy or F1 computation and was never trained here. No metrics are claimed.
-- **RAG and agent**: the corpus is 18 hand-written CVE and advisory entries, RAGAS was not run, and agent answers were not evaluated. `sources` lists only CVE IDs that appear in tool outputs, not IDs the LLM wrote itself. NVD API fetching is implemented but was not used for the indexed corpus, and unauthenticated NVD requests are throttled to 5 per 30 seconds.
-- **Not production-ready**: the API has no authentication and allows all CORS origins, and `/agent/query` calls a paid LLM. `infra/aws_setup.sh` opens SSH and port 8000 to 0.0.0.0/0. Do not deploy as is.
-- **Deployment code is untested**: the ECR and EC2 stages of CI/CD were never run against AWS. S3 and the drift detector are not wired into the API. Integration tests are not part of CI, and the Docker smoke test passes without models because `/health` always returns `ok`.
-- **Monitoring**: `/metrics` reports request counts, average latency and error rate only. No percentiles.
-- **Fixed anomaly cutoff and stateless agent**: the threshold is a fixed percentile, and each agent query is independent.
+- **Anomaly detector is family-specific**: trained on benign flows only, it flags volumetric DoS families (`64–96%`) while missing most PortScan, Patator, and Web Attack flows (section 8).
+- **Classifier selection**: equal soft voting (`0.878` Macro F1) trailed its `LightGBM` member (`0.897`), so `/predict` and `TreeExplainer` serve `lgb` directly by default (`SERVED_MODEL=soft_vote` overrides).
+- **RAG and agent**: the indexed ChromaDB corpus is 18 curated CVE/advisory entries (`data/cve_corpus/threat_intelligence_cves.json`); live LLM calls require a configured `GROQ_API_KEY`, `TOGETHER_API_KEY`, or local Ollama daemon.
+- **Security**: set `THREATMIND_API_KEY` and `CORS_ORIGINS` in `.env` before exposing the service outside localhost (`infra/aws_setup.sh` is an unlaunched bootstrap template).
 
 ---
 

@@ -14,7 +14,7 @@
         "byte_asymmetry",
         "flow_iat_min"
       ],
-      "ms": 904.8
+      "ms": 26.0
     },
     {
       "true_label": 1,
@@ -35,12 +35,12 @@
       "status": 200,
       "pred": "PortScan",
       "confidence": 1.0,
-      "anomaly_score": 0.3945,
+      "anomaly_score": 0.3676,
       "is_anomaly": false,
       "top_shap": [
-        "init_win_bytes_fwd",
         "byte_asymmetry",
-        "total_len_fwd_packets"
+        "init_win_bytes_fwd",
+        "pkt_len_mean"
       ],
       "ms": 393.5
     },
@@ -78,11 +78,13 @@
     "pipeline_loaded": true,
     "autoencoder_loaded": true,
     "rag_available": true,
-    "version": "0.1.0"
+    "served_classifier": "lgb",
+    "drift_detector_ready": true,
+    "version": "0.2.0"
   },
   "latency_ms": {
     "n": 30,
-    "p50": 54.1,
-    "p95": 68.3
+    "p50": 15.9,
+    "p95": 17.2
   }
 }

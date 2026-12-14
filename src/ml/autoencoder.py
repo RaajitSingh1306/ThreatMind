@@ -134,6 +134,17 @@ class AnomalyDetector:
             return 1.0 / (1.0 + np.exp(-(errors / self.threshold - 1.0)))
         return errors
 
+    def evaluate_batch(self, X: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Single forward-pass evaluation returning `(anomaly_flags, normalised_scores)`."""
+        if self.threshold is None:
+            raise RuntimeError("Call fit() before evaluate_batch()")
+        errors = self.reconstruction_errors(X)
+        flags = (errors > self.threshold).astype(int)
+        scores = (
+            1.0 / (1.0 + np.exp(-(errors / self.threshold - 1.0))) if self.threshold > 0 else errors
+        )
+        return flags, scores
+
     def save(self, path: str) -> None:
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         torch.save(

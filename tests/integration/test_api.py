@@ -75,10 +75,42 @@ class TestAgentQueryEndpoint:
         resp = client.post("/agent/query", json={"query": "hi"})
         assert resp.status_code == 422
 
-    def test_agent_query_missing_llm_key(self, client):
-        """Agent without LLM key should return 500 error (gracefully)."""
+    def test_agent_query_api_key_auth_enforced(self, client, monkeypatch):
+        """When THREATMIND_API_KEY is set, missing or wrong X-API-Key must return 401."""
+        monkeypatch.setenv("THREATMIND_API_KEY", "tm-test-secret")
+        resp = client.post(
+            "/agent/query",
+            json={"query": "What is Log4Shell and what CVEs are associated with it?"},
+        )
+        assert resp.status_code == 401
+        resp_bad = client.post(
+            "/agent/query",
+            headers={"X-API-Key": "wrong"},
+            json={"query": "What is Log4Shell and what CVEs are associated with it?"},
+        )
+        assert resp_bad.status_code == 401
+
+    def test_agent_query_missing_llm_key(self, client, monkeypatch):
+        """Agent without LLM key should return 200 or 500 error (gracefully)."""
+        monkeypatch.delenv("THREATMIND_API_KEY", raising=False)
         resp = client.post(
             "/agent/query",
             json={"query": "What is Log4Shell and what CVEs are associated with it?"},
         )
         assert resp.status_code in (200, 500)
+
+
+class TestSOCUIAndDriftEndpoints:
+    def test_soc_ui_serves_html(self, client):
+        resp = client.get("/ui")
+        assert resp.status_code == 200
+        assert "ThreatMind" in resp.text
+
+    def test_drift_monitoring_endpoint(self, client):
+        for _ in range(12):
+            client.post("/predict", json={"features": {"flow_duration": 44.0}})
+        resp = client.get("/monitoring/drift")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert "kl_divergence" in body
+        assert "is_drifting" in body

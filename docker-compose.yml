@@ -20,7 +20,7 @@ services:
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
     volumes:
       - ./models:/app/models:ro
-      - ./chroma_db:/app/chroma_db:ro
+      - ./chroma_db:/app/chroma_db:rw
       - ./data:/app/data:ro
     depends_on:
       mlflow:

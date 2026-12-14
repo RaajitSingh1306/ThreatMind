@@ -63,7 +63,9 @@ class HealthResponse(BaseModel):
     pipeline_loaded: bool
     autoencoder_loaded: bool
     rag_available: bool
-    version: str = "0.1.0"
+    served_classifier: str = "none"
+    drift_detector_ready: bool = False
+    version: str = "0.2.0"
 
 
 # ── /metrics ──────────────────────────────────────────────────────────────────
@@ -72,4 +74,15 @@ class MetricsResponse(BaseModel):
     predict_requests: int
     agent_requests: int
     avg_latency_ms: float | None
+    p50_latency_ms: float | None = None
+    p95_latency_ms: float | None = None
     error_rate: float | None
+
+
+# ── /monitoring/drift ─────────────────────────────────────────────────────────
+class DriftStatusResponse(BaseModel):
+    kl_divergence: float
+    is_drifting: bool
+    threshold: float
+    window_size: int
+    reason: str = ""

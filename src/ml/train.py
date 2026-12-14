@@ -35,9 +35,15 @@ log = structlog.get_logger()
 # Add project root to path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from monitoring.drift_detector import DriftDetector  # noqa: E402
 from src.ml.autoencoder import AnomalyDetector  # noqa: E402
 from src.ml.evaluation import evaluate_anomaly_detector, evaluate_classifier  # noqa: E402
-from src.ml.pipeline import LABEL_NAMES, build_pipeline, save_pipeline  # noqa: E402
+from src.ml.pipeline import (  # noqa: E402
+    LABEL_NAMES,
+    build_pipeline,
+    compute_capped_sample_weights,
+    save_pipeline,
+)
 from src.preprocessing.feature_engineering import (  # noqa: E402
     ENGINEERED_FEATURES,
     add_flow_features,
@@ -128,11 +134,17 @@ def train(
         mlflow.log_param("n_features", len(feature_names))
 
         pipeline = build_pipeline(n_classes=n_classes)
-        log.info("Fitting sklearn pipeline...")
-        pipeline.fit(X_train, y_train)
+        sample_weights = compute_capped_sample_weights(y_train, max_ratio=50.0)
+        log.info("Fitting sklearn pipeline with capped inverse-frequency sample weights...")
+        pipeline.fit(X_train, y_train, classifier__sample_weight=sample_weights)
 
-        y_pred = pipeline.predict(X_val)
         y_proba = pipeline.predict_proba(X_val)
+        clf_classes_arr = pipeline.classes_
+        y_pred = clf_classes_arr[np.argmax(y_proba, axis=1)]
+
+        # Persist drift baseline from validation probabilities
+        drift_det = DriftDetector.from_training_data(y_proba)
+        drift_det.save(str(Path(model_dir) / "drift_baseline.json"))
 
         metrics = evaluate_classifier(y_val, y_pred, y_proba, LABEL_NAMES, output_dir="reports")
 
@@ -168,6 +180,12 @@ def train(
                     members=member_f1,
                 )
         record_clf["member_f1_macro"] = member_f1
+        best_member = "soft_vote"
+        if member_f1:
+            top_name, top_val = max(member_f1.items(), key=lambda kv: kv[1])
+            if top_val > record_clf["f1_macro"]:
+                best_member = top_name
+        record_clf["best_served_member"] = best_member
 
         mlflow.log_metrics(
             {
@@ -242,9 +260,9 @@ def train(
             "files": {
                 p.name: {
                     "bytes": p.stat().st_size,
-                    "modified_utc": datetime.fromtimestamp(p.stat().st_mtime, timezone.utc).isoformat(
-                        timespec="seconds"
-                    ),
+                    "modified_utc": datetime.fromtimestamp(
+                        p.stat().st_mtime, timezone.utc
+                    ).isoformat(timespec="seconds"),
                 }
                 for p in sorted(Path(processed_dir).glob("*.parquet"))
             },

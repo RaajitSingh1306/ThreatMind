@@ -80,3 +80,52 @@ class TestSHAP:
             assert "feature" in item
             assert "value" in item
             assert "shap" in item
+
+
+class TestDeduplicationAndFastFeatures:
+    def test_deduplicate_cicids_removes_exact_and_conflicting_rows(self):
+        import pandas as pd
+
+        from src.preprocessing.spark_transforms import deduplicate_cicids
+
+        df = pd.DataFrame(
+            {
+                "destination_port": [80.0, 80.0, 443.0, 443.0, 22.0],
+                "flow_duration": [100.0, 100.0, 200.0, 200.0, 300.0],
+                "fwd_header_len2": [40.0, 40.0, 40.0, 40.0, 40.0],
+                "label": [1, 1, 0, 2, 6],
+            }
+        )
+        cleaned = deduplicate_cicids(df, drop_redundant_cols=True)
+        assert "fwd_header_len2" not in cleaned.columns
+        # Exact duplicate (80, 100, label=1) kept once; conflicting (443, 200, label 0 vs 2) dropped completely
+        assert len(cleaned) == 2
+        assert sorted(cleaned["label"].tolist()) == [1, 6]
+
+    def test_single_feature_vector_matches_dataframe_engineering(self):
+        import pandas as pd
+
+        from src.preprocessing.feature_engineering import (
+            ENGINEERED_FEATURES,
+            add_flow_features,
+            build_single_feature_vector,
+        )
+
+        raw = {
+            "flow_duration": 44.0,
+            "total_fwd_packets": 1.0,
+            "total_bwd_packets": 1.0,
+            "total_len_fwd_packets": 0.0,
+            "total_len_bwd_packets": 6.0,
+            "fwd_header_len": 40.0,
+            "flow_iat_mean": 44.0,
+            "flow_iat_std": 0.0,
+            "syn_flag_count": 0.0,
+            "fin_flag_count": 0.0,
+            "rst_flag_count": 0.0,
+            "ack_flag_count": 1.0,
+        }
+        names = [*list(raw.keys()), *ENGINEERED_FEATURES]
+        df_out = add_flow_features(pd.DataFrame([raw]))[names].to_numpy(dtype=np.float32)
+        fast_out = build_single_feature_vector(raw, names)
+        np.testing.assert_allclose(df_out, fast_out, rtol=1e-5, atol=1e-6)

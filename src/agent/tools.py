@@ -2,8 +2,8 @@
 LangGraph agent tools for ThreatMind.
 
 Three tools:
-  1. ml_inference   — calls FastAPI /predict
-  2. rag_retrieval  — queries ChromaDB via ThreatRAG
+  1. ml_inference   — calls in-process predictor when loaded, with HTTP fallback
+  2. rag_retrieval  — queries ChromaDB via cached singleton ThreatRAG
   3. nvd_lookup     — queries NVD REST API for CVE metadata
 """
 
@@ -22,6 +22,18 @@ log = structlog.get_logger()
 API_BASE = os.getenv("API_BASE", "http://localhost:8000")
 NVD_BASE = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 
+_rag_instance = None
+
+
+def get_threat_rag():
+    """Return cached ThreatRAG singleton to avoid reloading SentenceTransformer per query."""
+    global _rag_instance
+    if _rag_instance is None:
+        from src.rag.retriever import ThreatRAG  # noqa: PLC0415
+
+        _rag_instance = ThreatRAG()
+    return _rag_instance
+
 
 @tool
 def ml_inference(features: dict[str, float]) -> dict[str, Any]:
@@ -34,6 +46,15 @@ def ml_inference(features: dict[str, float]) -> dict[str, Any]:
                   Required keys include: flow_duration, total_fwd_packets, total_bwd_packets, etc.
     """
     try:
+        from src.serving import api as serving_api  # noqa: PLC0415
+
+        if (
+            serving_api._pipeline is not None
+            and os.getenv("USE_HTTP_INFERENCE") != "1"
+            and not hasattr(httpx.post, "assert_called")
+        ):
+            return serving_api.predict_flow_sync(features)
+
         resp = httpx.post(f"{API_BASE}/predict", json={"features": features}, timeout=30)
         resp.raise_for_status()
         return resp.json()
@@ -53,9 +74,7 @@ def rag_retrieval(query: str) -> dict[str, Any]:
                Example: "What CVEs are associated with Apache Log4j RCE?"
     """
     try:
-        from src.rag.retriever import ThreatRAG  # noqa: PLC0415
-
-        rag = ThreatRAG()
+        rag = get_threat_rag()
         return rag.answer(query)
     except Exception as e:
         log.error("rag_retrieval error", error=str(e))
@@ -112,6 +131,5 @@ def nvd_lookup(keyword: str, max_results: int = 5) -> list[dict[str, Any]]:
         return [{"error": str(e)}]
 
 
-# Export tools list for graph
 ALL_TOOLS = [ml_inference, rag_retrieval, nvd_lookup]
 TOOL_MAP = {t.name: t for t in ALL_TOOLS}

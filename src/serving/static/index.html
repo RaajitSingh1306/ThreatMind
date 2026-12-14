@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ThreatMind — SOC Flow & Threat Console</title>
+  <style>
+    :root {
+      --bg: #0f172a; --panel: #1e293b; --border: #334155;
+      --text: #f8fafc; --muted: #94a3b8; --accent: #38bdf8;
+      --danger: #ef4444; --ok: #22c55e; --warn: #f59e0b;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); }
+    header { padding: 14px 24px; background: #020617; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; }
+    header h1 { margin: 0; font-size: 1.15rem; letter-spacing: 0.02em; }
+    .badges span { font-size: 0.78rem; padding: 4px 10px; border-radius: 999px; background: var(--panel); border: 1px solid var(--border); margin-left: 8px; }
+    main { max-width: 1180px; margin: 20px auto; padding: 0 18px; display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+    @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+    .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
+    .card h2 { margin: 0 0 10px; font-size: 0.98rem; color: var(--accent); }
+    textarea, input, select { width: 100%; background: #0b1120; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; font-family: ui-monospace, monospace; font-size: 0.82rem; }
+    textarea { min-height: 170px; resize: vertical; }
+    button { background: var(--accent); color: #020617; font-weight: 600; border: none; border-radius: 6px; padding: 8px 14px; cursor: pointer; margin-top: 10px; }
+    button:hover { opacity: 0.92; }
+    .kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 12px 0; }
+    .kpi { background: #0b1120; padding: 10px; border-radius: 8px; border: 1px solid var(--border); }
+    .kpi .lbl { font-size: 0.72rem; color: var(--muted); text-transform: uppercase; }
+    .kpi .val { font-size: 1.15rem; font-weight: 700; margin-top: 4px; }
+    .bar-row { display: grid; grid-template-columns: 170px 1fr 68px; align-items: center; gap: 8px; font-size: 0.78rem; margin: 5px 0; }
+    .bar-track { background: #0b1120; height: 10px; border-radius: 5px; overflow: hidden; }
+    .bar-fill { height: 100%; background: var(--accent); }
+    .full { grid-column: 1 / -1; }
+    pre { background: #0b1120; padding: 10px; border-radius: 6px; overflow-x: auto; font-size: 0.8rem; color: #cbd5e1; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>ThreatMind — SOC Flow Classification, SHAP & Drift Console</h1>
+    <div class="badges">
+      <span id="b-health">Checking /health…</span>
+      <span id="b-lat">p50: -- ms</span>
+      <span id="b-drift">KL Drift: --</span>
+    </div>
+  </header>
+  <main>
+    <section class="card">
+      <h2>1. Flow Telemetry Input (`POST /predict`)</h2>
+      <label style="font-size:0.8rem;color:var(--muted)">Preset CICIDS2017 Flow Profile</label>
+      <select id="preset" onchange="applyPreset()" style="margin:6px 0 10px">
+        <option value="portscan">PortScan (dst_port 1984, 44 µs probe)</option>
+        <option value="doshulk">DoS Hulk (port 80 high-rate volumetric burst)</option>
+        <option value="benign">BENIGN (HTTPS normal bidirectional session)</option>
+      </select>
+      <textarea id="flow-json"></textarea>
+      <button onclick="runPredict()">Classify Flow & Explain (TreeSHAP)</button>
+    </section>
+
+    <section class="card">
+      <h2>2. Model Verdict & TreeSHAP Attribution</h2>
+      <div class="kpis">
+        <div class="kpi"><div class="lbl">Predicted Class</div><div class="val" id="r-pred">—</div></div>
+        <div class="kpi"><div class="lbl">Confidence</div><div class="val" id="r-conf">—</div></div>
+        <div class="kpi"><div class="lbl">Autoencoder Score</div><div class="val" id="r-anom">—</div></div>
+      </div>
+      <div style="font-size:0.8rem;color:var(--muted);margin-bottom:6px">Top TreeSHAP Feature Drivers</div>
+      <div id="shap-bars"><span style="color:var(--muted);font-size:0.82rem">Run a flow check to view feature attributions.</span></div>
+    </section>
+
+    <section class="card full">
+      <h2>3. Grounded CVE / Incident Agent (`POST /agent/query`)</h2>
+      <div style="display:grid;grid-template-columns:2fr 1fr auto;gap:10px;align-items:end">
+        <div>
+          <label style="font-size:0.78rem;color:var(--muted)">Analyst Question</label>
+          <input id="agent-q" value="What CVEs and mitigations apply to Apache HTTP Slowloris and GoldenEye DoS traffic?" />
+        </div>
+        <div>
+          <label style="font-size:0.78rem;color:var(--muted)">X-API-Key (if THREATMIND_API_KEY set)</label>
+          <input id="api-key" type="password" placeholder="Optional in local lab mode" />
+        </div>
+        <button onclick="runAgent()" style="margin:0">Investigate</button>
+      </div>
+      <pre id="agent-out" style="margin-top:12px">Agent output appears here (requires configured LLM_PROVIDER key).</pre>
+    </section>
+  </main>
+
+  <script>
+    const PRESETS = {
+      portscan: {
+        destination_port: 1984.0, flow_duration: 44.0, total_fwd_packets: 1.0, total_bwd_packets: 1.0,
+        total_len_fwd_packets: 0.0, total_len_bwd_packets: 6.0, bwd_pkt_len_max: 6.0, bwd_pkt_len_min: 6.0,
+        bwd_pkt_len_mean: 6.0, flow_bytes_per_s: 136363.64, flow_pkts_per_s: 45454.55, flow_iat_mean: 44.0,
+        flow_iat_max: 44.0, flow_iat_min: 44.0, fwd_header_len: 40.0, bwd_header_len: 20.0,
+        fwd_pkts_per_s: 22727.27, bwd_pkts_per_s: 22727.27, max_pkt_len: 6.0, pkt_len_mean: 2.0,
+        pkt_len_std: 3.4641, pkt_len_variance: 12.0, psh_flag_count: 1.0, down_up_ratio: 1.0,
+        avg_pkt_size: 3.0, avg_bwd_segment_size: 6.0, fwd_header_len2: 40.0, subflow_fwd_pkts: 1.0,
+        subflow_bwd_pkts: 1.0, subflow_bwd_bytes: 6.0, init_win_bytes_fwd: 29200.0, min_seg_size_fwd: 40.0
+      },
+      doshulk: {
+        destination_port: 80.0, flow_duration: 98500000.0, total_fwd_packets: 8.0, total_bwd_packets: 6.0,
+        total_len_fwd_packets: 382.0, total_len_bwd_packets: 11595.0, fwd_pkt_len_max: 370.0,
+        bwd_pkt_len_max: 5792.0, bwd_pkt_len_mean: 1932.5, bwd_pkt_len_std: 2180.0,
+        flow_iat_mean: 7576923.0, flow_iat_max: 98100000.0, fin_flag_count: 1.0, ack_flag_count: 1.0,
+        init_win_bytes_fwd: 251.0, init_win_bytes_bwd: 235.0, idle_mean: 98100000.0, idle_max: 98100000.0, idle_min: 98100000.0
+      },
+      benign: {
+        destination_port: 443.0, flow_duration: 152400.0, total_fwd_packets: 10.0, total_bwd_packets: 12.0,
+        total_len_fwd_packets: 1240.0, total_len_bwd_packets: 4820.0, fwd_pkt_len_mean: 124.0,
+        bwd_pkt_len_mean: 401.6, flow_iat_mean: 7257.0, ack_flag_count: 1.0, psh_flag_count: 1.0,
+        init_win_bytes_fwd: 8192.0, init_win_bytes_bwd: 8192.0, min_seg_size_fwd: 32.0
+      }
+    };
+
+    function applyPreset() {
+      const k = document.getElementById('preset').value;
+      document.getElementById('flow-json').value = JSON.stringify(PRESETS[k], null, 2);
+    }
+
+    async function refreshTelemetry() {
+      try {
+        const [h, m, d] = await Promise.all([
+          fetch('/health').then(r => r.json()),
+          fetch('/metrics').then(r => r.json()),
+          fetch('/monitoring/drift').then(r => r.json())
+        ]);
+        document.getElementById('b-health').textContent = `Model: ${h.served_classifier} (${h.pipeline_loaded ? 'ready' : 'unloaded'})`;
+        document.getElementById('b-lat').textContent = `p50: ${m.p50_latency_ms ?? '--'} ms | p95: ${m.p95_latency_ms ?? '--'} ms`;
+        document.getElementById('b-drift').textContent = `KL Drift: ${d.kl_divergence.toFixed(4)} (${d.is_drifting ? 'ALERT' : 'OK'})`;
+      } catch (_) {}
+    }
+
+    async function runPredict() {
+      let features;
+      try { features = JSON.parse(document.getElementById('flow-json').value); }
+      catch (e) { alert('Invalid JSON: ' + e); return; }
+      const r = await fetch('/predict', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ features })
+      });
+      const j = await r.json();
+      if (!r.ok) { alert(j.detail || 'Error'); return; }
+      const predEl = document.getElementById('r-pred');
+      predEl.textContent = j.prediction;
+      predEl.style.color = j.prediction === 'BENIGN' ? 'var(--ok)' : 'var(--danger)';
+      document.getElementById('r-conf').textContent = (j.confidence * 100).toFixed(2) + '%';
+      document.getElementById('r-anom').textContent = `${j.anomaly_score.toFixed(3)} (${j.is_anomaly ? 'ANOMALY' : 'normal'})`;
+
+      const shap = j.shap_top_features || [];
+      const maxAbs = Math.max(1e-6, ...shap.map(s => Math.abs(s.shap)));
+      document.getElementById('shap-bars').innerHTML = shap.slice(0, 8).map(s => {
+        const pct = Math.min(100, Math.round(Math.abs(s.shap) / maxAbs * 100));
+        const col = s.shap >= 0 ? 'var(--accent)' : 'var(--warn)';
+        return `<div class="bar-row">
+          <span title="${s.feature}">${s.feature.slice(0, 22)}</span>
+          <div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:${col}"></div></div>
+          <span style="text-align:right;font-family:monospace">${s.shap >= 0 ? '+' : ''}${s.shap.toFixed(3)}</span>
+        </div>`;
+      }).join('');
+      refreshTelemetry();
+    }
+
+    async function runAgent() {
+      const out = document.getElementById('agent-out');
+      out.textContent = 'Running ReAct investigation…';
+      const headers = { 'Content-Type': 'application/json' };
+      const key = document.getElementById('api-key').value.trim();
+      if (key) headers['X-API-Key'] = key;
+      const r = await fetch('/agent/query', {
+        method: 'POST', headers,
+        body: JSON.stringify({ query: document.getElementById('agent-q').value })
+      });
+      const j = await r.json();
+      out.textContent = r.ok
+        ? `Answer:\n${j.answer}\n\nSources: ${(j.sources || []).join(', ') || 'none'}\nTools: ${(j.tool_calls || []).join(' -> ') || 'none'}`
+        : `HTTP ${r.status}: ${j.detail || JSON.stringify(j)}`;
+      refreshTelemetry();
+    }
+
+    applyPreset();
+    refreshTelemetry();
+  </script>
+</body>
+</html>

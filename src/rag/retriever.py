@@ -93,7 +93,13 @@ class ThreatRAG:
         self.collection_name = collection_name or os.getenv("CHROMA_COLLECTION", "threatmind_cves")
 
         self._client = chromadb.PersistentClient(path=self.persist_dir)
-        self._embed_fn = SentenceTransformerEmbeddingFunction(model_name=EMBED_MODEL)
+        try:
+            self._embed_fn = SentenceTransformerEmbeddingFunction(
+                model_name=EMBED_MODEL,
+                local_files_only=True,
+            )
+        except Exception:
+            self._embed_fn = SentenceTransformerEmbeddingFunction(model_name=EMBED_MODEL)
         self._collection = self._client.get_or_create_collection(
             self.collection_name, embedding_function=self._embed_fn
         )
