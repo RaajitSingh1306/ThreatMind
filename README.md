@@ -98,7 +98,7 @@ Given a raw network flow record or natural language security query, ThreatMind d
 │                        RAG & AGENT LAYER                               │
 │                                                                        │
 │   LangGraph ReAct Agent (StateGraph loop: Reason ⇄ Act ⇄ Observe)       │
-│   ├── Tool 1: ml_inference  ──► FastAPI /predict                       │
+│   ├── Tool 1: ml_inference  ──► In-process predictor (HTTP fallback)   │
 │   ├── Tool 2: rag_retrieval ──► ChromaDB + all-MiniLM-L6-v2 embeddings │
 │   └── Tool 3: nvd_lookup    ──► NVD REST API v2.0                      │
 │                                                                        │
@@ -121,7 +121,7 @@ Given a raw network flow record or natural language security query, ThreatMind d
 
 | Library / Tool | Version | Purpose | Rationale |
 |---|---|---|---|
-| **Python** | `>=3.11` | Core backend runtime | Modern asynchronous programming and ML stack support |
+| **Python** | `>=3.10` (CI `3.12`) | Core backend runtime | Modern asynchronous programming and ML stack support |
 | **XGBoost** | see `requirements.txt` | Gradient boosting classifier | High-performance multi-class tree classification with GPU/multithreading |
 | **LightGBM** | see `requirements.txt` | Gradient boosting classifier | Fast histogram-based tree learning complementing XGBoost diversity |
 | **PyTorch** | see `requirements.txt` | Deep learning autoencoder | Neural network framework for unsupervised bottleneck reconstruction |
@@ -187,7 +187,7 @@ Given a raw network flow record or natural language security query, ThreatMind d
 | **NVD API rate limiting** (5 req/30s without API key) | Fetching many CVEs without a key is slow; the indexed corpus here is 18 hand-written entries, so this limit was never the bottleneck | The ingester supports both the NVD API and a local `data/cve_corpus/` JSON folder; this project indexes the local corpus |
 | **Detecting attacks without labels** | Supervised classifiers only know the attack classes present in the training labels | Trained a **PyTorch Autoencoder exclusively on benign traffic** — high reconstruction error flags some attack families (volumetric DoS) but not others; see section 8 |
 | **Autoencoder threshold selection** | A too-low threshold produced floods of false positive alerts; a too-high threshold missed subtle intrusions | Set threshold at the **95th percentile of training reconstruction errors**, balancing sensitivity vs. false positive rate. Normalized anomaly scores via sigmoid: $\text{score} = 1 / (1 + \exp(-(e/\theta - 1)))$ |
-| **SHAP on ensemble was computationally slow** | The API rebuilt the explainer on every request, which dominated latency | Build the `shap.TreeExplainer` **once at startup** for the XGBoost member only — fast enough for real-time per-request API explanations |
+| **SHAP on ensemble was computationally slow** | The API rebuilt the explainer on every request, which dominated latency | Build `shap.TreeExplainer` **once at startup** for the served classifier (default `lgb`, or `soft_vote` ensemble member) — fast enough for real-time per-request API explanations |
 | **Spark is overkill for 2.8M rows on one machine** | A JVM and Spark install adds setup cost for little benefit at this size | `spark_transforms.py` is a pandas pipeline; DuckDB is used for label statistics. There is no PySpark code path and no environment flag |
 
 ---
@@ -290,10 +290,28 @@ python scripts/make_results.py --check
 ## 9. Project Structure
 
 ```text
-threatmind/
+ThreatMind/
+├── .github/workflows/
+│   └── ci_cd.yml                   # GitHub Actions CI/CD (ruff, black, make_results --check, pytest, Docker)
+├── data/cve_corpus/
+│   └── threat_intelligence_cves.json # 18-entry curated CVE/advisory RAG corpus
+├── monitoring/
+│   └── drift_detector.py           # Symmetric KL drift detector wired to /monitoring/drift
+├── reports/
+│   ├── run_record.json             # Saved training/eval metrics (source of truth for Section 8)
+│   ├── ae_per_class.csv            # Autoencoder per-class detection rates
+│   ├── api_check.json              # /predict latency & agreement benchmark
+│   ├── api_sample.json             # Full sample request & response for POST /predict
+│   ├── classification_report.txt   # Per-class classifier metrics
+│   └── anomaly_pr_curve.png        # Autoencoder PR curve
+├── scripts/
+│   ├── ae_per_class.py             # Evaluate Autoencoder per attack family
+│   ├── api_check.py                # Benchmark /predict latency & label agreement
+│   ├── make_api_sample.py          # Generate reports/api_sample.json
+│   └── make_results.py             # Regenerate / --check Section 8 from reports/*
 ├── src/
 │   ├── preprocessing/
-│   │   ├── spark_transforms.py     # pandas/DuckDB header cleanup and type-casting
+│   │   ├── spark_transforms.py     # pandas/DuckDB header cleanup, deduplication & split
 │   │   └── feature_engineering.py  # 11 derived packet asymmetry and density features
 │   ├── ml/
 │   │   ├── pipeline.py             # sklearn Pipeline: VotingClassifier (XGB+LGB) + SHAP
@@ -308,20 +326,22 @@ threatmind/
 │   │   ├── tools.py                # Tools: in-process ml_inference, singleton rag_retrieval, nvd_lookup
 │   │   └── prompts.py              # System prompts & chain-of-thought templates
 │   └── serving/
-│       ├── api.py                  # FastAPI: /ui, /predict, /agent/query, /monitoring/drift, /health, /metrics
+│       ├── api.py                  # FastAPI: /, /ui, /predict, /agent/query, /monitoring/drift, /health, /metrics
 │       ├── schemas.py              # Pydantic request and response schemas
 │       └── static/index.html       # Interactive SOC analyst web console
-├── monitoring/
-│   └── drift_detector.py           # Symmetric KL drift detector wired to /monitoring/drift
 ├── tests/
-│   ├── unit/                       # Unit tests
-│   └── integration/                # API integration tests
+│   ├── unit/                       # Unit tests (agent tools, autoencoder, pipeline)
+│   └── integration/                # API integration tests (12 tests in test_api.py)
 ├── docker/
 │   └── Dockerfile.api              # Multi-stage Python 3.12 container
 ├── infra/
-│   └── aws_setup.sh                # AWS S3, ECR, EC2 bootstrap script
-├── docker-compose.yml              # Local multi-service orchestration
+│   └── aws_setup.sh                # AWS S3, ECR, EC2 bootstrap template
+├── .env.example                    # Environment variable template
+├── docker-compose.yml              # Local orchestration (API + MLflow + optional Ollama)
+├── fresh_clone_test.sh             # Clean-clone verification script
+├── pyproject.toml                  # Ruff, Black, Pytest, and project metadata
 ├── requirements.txt                # Python dependencies
+├── LICENSE                         # MIT License
 └── README.md                       # Project documentation
 ```
 
@@ -331,60 +351,59 @@ threatmind/
 
 ### Prerequisites
 
-- Python 3.11+
-- Docker & Docker Compose
+- Python 3.10+ (tested on 3.12 in CI)
+- Docker & Docker Compose (optional, for containerized run)
 - LLM Provider API Key (Groq, Together AI, or local Ollama)
 
 ### 1. Environment Setup
 
 ```bash
 git clone https://github.com/RaajitSingh1306/ThreatMind.git
-cd "ThreatMind"
+cd ThreatMind
 
-# Create virtual environment
 python -m venv venv
+# Windows (PowerShell): .\venv\Scripts\Activate.ps1
+# Linux / macOS:        source venv/bin/activate
 
-# Activate virtual environment
-# Windows (PowerShell):
-.\venv\Scripts\Activate.ps1
-# Linux / macOS:
-source venv/bin/activate
-
-# Install dependencies
 pip install -r requirements.txt
-
-# Configure environment variables
-cp .env.example .env
-# Edit .env with your LLM_PROVIDER and API key
+cp .env.example .env   # set LLM_PROVIDER and API key
 ```
 
-### 2. Preprocess Data
+### 2. Run Locally (API + SOC Console)
 
-```bash
-python src/preprocessing/spark_transforms.py --input archive/ --output data/processed/
-```
-
-### 3. Train Models & Track via MLflow
-
-```bash
-python src/ml/train.py --experiment-name threatmind-v1
-mlflow ui --port 5000
-```
-
-### 4. Build RAG Index
-
-```bash
-# Ingest from local corpus
-python src/rag/ingest.py --corpus-dir data/cve_corpus/ --collection threatmind_cves
-```
-
-### 5. Launch FastAPI Backend
+Saved model artifacts (`models/`) and vector index (`chroma_db/`) are ready to serve out of the box:
 
 ```bash
 uvicorn src.serving.api:app --reload --port 8000
 ```
 
+- SOC Analyst Console: `http://localhost:8000/ui`
 - Swagger UI: `http://localhost:8000/docs`
+
+Or run via Docker Compose (API + MLflow, plus optional local Ollama):
+
+```bash
+docker compose up --build
+# With local Ollama LLM:
+docker compose --profile ollama up --build
+```
+
+### 3. Verify & Test
+
+```bash
+python scripts/make_results.py --check
+python -m pytest -q
+ruff check src/ tests/ monitoring/
+```
+
+### 4. Retrain Models & Rebuild RAG Index (Optional)
+
+```bash
+# Place raw CICIDS2017 CSVs in archive/, then:
+python src/preprocessing/spark_transforms.py --input archive/ --output data/processed/
+python src/ml/train.py --experiment-name threatmind-v1
+python src/rag/ingest.py --corpus-dir data/cve_corpus/ --collection threatmind_cves
+```
 
 ---
 
@@ -394,6 +413,7 @@ uvicorn src.serving.api:app --reload --port 8000
 
 | Method | Endpoint | Description |
 |---|---|---|
+| `GET` | `/` | Redirects to `/ui` |
 | `GET` | `/ui` | Interactive SOC analyst console (preset flows, TreeSHAP bars, drift & agent runner) |
 | `GET` | `/health` | Service liveness, loaded model status, served classifier (`lgb`), and drift readiness |
 | `GET` | `/metrics` | Request counts, average + `p50`/`p95` latency, and error rate |
@@ -401,9 +421,9 @@ uvicorn src.serving.api:app --reload --port 8000
 | `POST` | `/predict` | Single-pass multi-class classification + Autoencoder anomaly score + TreeSHAP |
 | `POST` | `/agent/query` | LangGraph ReAct threat investigation (`X-API-Key` required when `THREATMIND_API_KEY` is set; 20 RPM cap) |
 
-### Sample Payload (`POST /predict`)
+### Sample Payload & Response (`POST /predict`)
 
-Send raw CICIDS2017 fields in CSV units (`flow_duration` is in microseconds). The API computes the 11 engineered features itself, and missing keys default to 0.0. Below: validation row 5 (true label: PortScan), first 6 of 78 fields. The full request and response are in `reports/api_sample.json`.
+Send raw CICIDS2017 fields in CSV units (`flow_duration` is in microseconds; missing keys default to `0.0`). Below is validation row 5 (`PortScan`), truncated to 6 of 78 fields — see [`reports/api_sample.json`](reports/api_sample.json) for the full request and response generated by `scripts/make_api_sample.py`:
 
 ```json
 {
@@ -419,86 +439,20 @@ Send raw CICIDS2017 fields in CSV units (`flow_duration` is in microseconds). Th
 }
 ```
 
-### Sample Response (`POST /predict`)
+Returned summary (`reports/api_sample.json`): `prediction: "PortScan"` (`label_id: 2`, `confidence: 1.0`), `anomaly_score: 0.3676` (`is_anomaly: false`), plus top-10 `shap_top_features` led by `init_win_bytes_fwd` (`+2.0478`), `byte_asymmetry` (`+1.9112`), and `total_len_fwd_packets` (`+1.2743`).
 
-Produced by `scripts/make_api_sample.py` on 2026-12-03 (real call through the FastAPI app, not hand-typed).
-
-```json
-{
-  "prediction": "PortScan",
-  "label_id": 2,
-  "confidence": 1.0,
-  "anomaly_score": 0.3676,
-  "is_anomaly": false,
-  "shap_top_features": [
-    {
-      "feature": "init_win_bytes_fwd",
-      "value": 29200.0,
-      "shap": 2.0478
-    },
-    {
-      "feature": "byte_asymmetry",
-      "value": -1.0,
-      "shap": 1.9112
-    },
-    {
-      "feature": "total_len_fwd_packets",
-      "value": 0.0,
-      "shap": 1.2743
-    },
-    {
-      "feature": "bwd_pkts_per_s",
-      "value": 22727.2734375,
-      "shap": 0.5764
-    },
-    {
-      "feature": "flow_duration",
-      "value": 44.0,
-      "shap": 0.4938
-    },
-    {
-      "feature": "flow_iat_min",
-      "value": 44.0,
-      "shap": 0.4583
-    },
-    {
-      "feature": "min_seg_size_fwd",
-      "value": 40.0,
-      "shap": 0.4342
-    },
-    {
-      "feature": "pkt_len_std",
-      "value": 3.464101552963257,
-      "shap": 0.385
-    },
-    {
-      "feature": "destination_port",
-      "value": 1984.0,
-      "shap": 0.333
-    },
-    {
-      "feature": "flow_bytes_per_s",
-      "value": 136363.640625,
-      "shap": 0.2856
-    }
-  ]
-}
-```
-
-Serving check: on 20 random validation rows, `/predict` agreed with the training path on 20/20 labels (max confidence difference 0.0000).
+Serving check: on 20 random validation rows, `/predict` agreed with the training path on 20/20 labels (max confidence difference `0.0000`).
 
 ---
 
 ## 12. Deployment
 
 ### AWS Cloud Architecture
-- **AWS S3**: `infra/aws_setup.sh` creates a bucket; no code currently reads or writes it.
-- **AWS ECR**: Docker image registry for multi-stage API containers.
-- **AWS EC2 (t3.medium)**: Target host created by `infra/aws_setup.sh`; never launched.
+- **AWS S3 / ECR / EC2**: `infra/aws_setup.sh` is an unlaunched bootstrap template (no code reads/writes S3; ECR and EC2 stages have not been run against AWS).
 
 ### GitHub Actions CI/CD Pipeline
-`.github/workflows/ci_cd.yml` defines 5 stages. The ECR and EC2 stages were never run against AWS, and integration tests are not part of CI:
-`Lint (ruff)` $\rightarrow$ `Test (pytest)` $\rightarrow$ `Docker Build` $\rightarrow$ `Push ECR` $\rightarrow$ `Deploy EC2`.
+`.github/workflows/ci_cd.yml` runs on every push/PR:
+`Lint (ruff + black --check)` $\rightarrow$ `make_results.py --check` & `pytest tests/` (unit + 12 integration tests) $\rightarrow$ `Docker Build` (on `main`) $\rightarrow$ `Push ECR` / `Deploy EC2` (skipped without AWS secrets).
 
 ---
 
@@ -513,14 +467,11 @@ Serving check: on 20 random validation rows, `/predict` agreed with the training
 
 ## 14. Limitations & Known Issues
 
-Read these before trusting any number in section 8.
+See Section 8 for dataset split, rare-class support, Autoencoder family-specificity, and `lgb` selection caveats. Operational notes:
 
-- **Saved checkpoint split vs deduplicated ETL**: `src/preprocessing/spark_transforms.py` now removes exact and conflicting-label duplicate flows and redundant columns (`fwd_header_len2` + 10 zero-variance columns) before stratified splitting; the committed `models/pipeline.joblib` checkpoint reflects the pre-dedupe 2.83M-row run recorded in `reports/run_record.json` until raw CICIDS2017 CSVs are re-run locally.
-- **Rare classes are noise**: Web Attack XSS, Web Attack SQL Injection, Infiltration, Heartbleed and Bot have few validation rows (see the support column in section 8). Their F1 is unstable, and macro F1 is the honest headline metric because BENIGN dominates accuracy.
-- **Anomaly detector is family-specific**: trained on benign flows only, it flags volumetric DoS families (`64–96%`) while missing most PortScan, Patator, and Web Attack flows (section 8).
-- **Classifier selection**: equal soft voting (`0.878` Macro F1) trailed its `LightGBM` member (`0.897`), so `/predict` and `TreeExplainer` serve `lgb` directly by default (`SERVED_MODEL=soft_vote` overrides).
-- **RAG and agent**: the indexed ChromaDB corpus is 18 curated CVE/advisory entries (`data/cve_corpus/threat_intelligence_cves.json`); live LLM calls require a configured `GROQ_API_KEY`, `TOGETHER_API_KEY`, or local Ollama daemon.
-- **Security**: set `THREATMIND_API_KEY` and `CORS_ORIGINS` in `.env` before exposing the service outside localhost (`infra/aws_setup.sh` is an unlaunched bootstrap template).
+- **Static capture window**: CICIDS2017 was captured in July 2017 and does not reflect modern encrypted/C2 traffic patterns.
+- **RAG corpus & LLM key**: the indexed ChromaDB corpus holds 18 curated CVE/advisory entries; `/agent/query` requires `GROQ_API_KEY`, `TOGETHER_API_KEY`, or a local Ollama instance.
+- **Security**: set `THREATMIND_API_KEY` and `CORS_ORIGINS` in `.env` before exposing the API outside localhost.
 
 ---
 
@@ -536,7 +487,7 @@ Read these before trusting any number in section 8.
 ## 16. License & Disclaimer
 
 ### License
-This project is licensed under the [MIT License](https://opensource.org/licenses/MIT).
+This project is licensed under the [MIT License](LICENSE).
 
 ### Disclaimer
 This software is intended strictly for cybersecurity defense research, educational modeling, and incident triage demonstration. It must not be utilized for malicious activities or unauthorized network intrusion.
