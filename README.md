@@ -4,10 +4,10 @@
 
 Run it locally: `uvicorn src.serving.api:app --port 8000`, then open `http://localhost:8000/ui` (interactive SOC console) or `http://localhost:8000/docs` (OpenAPI). It has not been deployed to AWS.
 
-> **Scope & Individual Contribution:** I independently designed and implemented the end-to-end ThreatMind pipeline—CICIDS2017 preprocessing & deduplication, 15-class gradient-boosted classification + PyTorch benign Autoencoder, single-pass FastAPI + TreeSHAP + KL drift serving layer, ChromaDB CVE RAG + LangGraph ReAct agent, interactive SOC web console (`/ui`), and automated verification suite.
+> **Scope & Individual Contribution:** I independently designed and implemented the end-to-end ThreatMind pipeline—CICIDS2017 preprocessing, 15-class gradient-boosted classification + PyTorch benign Autoencoder, single-pass FastAPI + TreeSHAP + KL drift serving layer, ChromaDB CVE RAG + LangGraph ReAct agent, interactive SOC web console (`/ui`), and automated verification suite.
 
 **Headline results (from `reports/run_record.json` & `reports/api_check.json`, section 8):**
-- **15-class classifier (`LightGBM` served):** **0.897 Macro F1** (`0.878` equal soft vote, `0.999` weighted F1, `0.9989` accuracy on `565,576` CICIDS2017 validation flows).
+- **15-class classifier (`LightGBM` served):** **0.897 Macro F1** (`0.878` equal soft vote, `0.999` weighted F1, `0.9989` accuracy on `565,576` CICIDS2017 validation flows). *Note: these saved-checkpoint scores come from a random 80/20 split with duplicate flows retained (prior to adding deduplication to `spark_transforms.py`); see Section 8.*
 - **Benign-only PyTorch Autoencoder:** **0.875 ROC-AUC** (**0.557 F1** at the deployed 95th-percentile threshold).
 - **`/predict` latency:** **15.9 ms p50** (`17.2 ms` p95, single-pass in-process `TestClient` including NumPy feature engineering, scaler, LightGBM, Autoencoder, and 89-feature `TreeExplainer`).
 
@@ -132,7 +132,7 @@ Given a raw network flow record or natural language security query, ThreatMind d
 | **LangGraph** | see `requirements.txt` | Agent orchestration | Multi-tool ReAct state graph with explicit tool calling loops |
 | **Groq / Together / Ollama** | Dynamic | LLM inference backends | High-speed, free-tier LLM providers for threat synthesis |
 | **MLflow** | see `requirements.txt` | Experiment registry | Centralized tracking for model parameters, artifacts, and PR curves |
-| **pandas / DuckDB** | see `requirements.txt` | Data transformations | pandas cleaning & deduplication; DuckDB for label statistics. PySpark is not used |
+| **pandas / DuckDB** | see `requirements.txt` | Data transformations | pandas cleaning & post-checkpoint deduplication; DuckDB for label statistics. PySpark is not used |
 | **FastAPI** | see `requirements.txt` | REST API & SOC UI gateway | High-throughput async API serving `/predict`, `/agent/query`, `/monitoring/drift`, and `/ui` |
 | **structlog** | see `requirements.txt` | Structured logging | JSON structured application logging |
 | **pytest** | see `requirements.txt` | Automated testing | Comprehensive unit and integration test suite |
@@ -168,7 +168,7 @@ Given a raw network flow record or natural language security query, ThreatMind d
 
 ## 6. Step-by-Step Pipeline
 
-1. **Ingestion, Deduplication & Normalization (`src/preprocessing/spark_transforms.py`)**: Raw CICIDS2017 CSVs are placed in `archive/`; the script normalizes headers to snake_case, drops duplicate `fwd_header_len2` & constant columns, removes exact and conflicting-label duplicate flows, and performs a stratified 80/20 split.
+1. **Ingestion, Deduplication & Normalization (`src/preprocessing/spark_transforms.py`)**: Raw CICIDS2017 CSVs are placed in `archive/`; the current script normalizes headers to snake_case, drops duplicate `fwd_header_len2` & constant columns, removes exact and conflicting-label duplicate flows, and performs a stratified 80/20 split (the saved checkpoint and Section 8 metrics predate this deduplication step and were evaluated on a random 80/20 split with duplicates retained).
 2. **Feature Engineering (`src/preprocessing/feature_engineering.py`)**: Derives 11 higher-order asymmetric and packet density metrics (`build_single_feature_vector` mirrors `add_flow_features` in pure NumPy at serving time).
 3. **Classifier, Autoencoder & Drift Baseline Training (`src/ml/train.py`)**:
    - Fits `VotingClassifier` (XGBoost + LightGBM) with capped inverse-frequency class weights and records per-member Macro F1 so `/predict` automatically serves the strongest estimator (`lgb`, `0.897` Macro F1).
