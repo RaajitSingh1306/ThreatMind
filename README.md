@@ -172,7 +172,7 @@ Given a raw network flow record or natural language security query, ThreatMind d
 2. **Feature Engineering (`src/preprocessing/feature_engineering.py`)**: Derives 11 higher-order asymmetric and packet density metrics (`build_single_feature_vector` mirrors `add_flow_features` in pure NumPy at serving time).
 3. **Classifier, Autoencoder & Drift Baseline Training (`src/ml/train.py`)**:
    - Fits `VotingClassifier` (XGBoost + LightGBM) with capped inverse-frequency class weights and records per-member Macro F1 so `/predict` automatically serves the strongest estimator (`lgb`, `0.897` Macro F1).
-   - Trains PyTorch Autoencoder exclusively on benign traffic; computes 95th-percentile reconstruction threshold and persists `models/drift_baseline.json`.
+   - Trains PyTorch Autoencoder exclusively on benign traffic; computes 95th-percentile reconstruction threshold and persists `models/drift_baseline.json` on retrain (`src/serving/api.py` uses a built-in validation-score fallback histogram when absent).
 4. **CVE Knowledge Base Ingestion (`src/rag/ingest.py`)**: Loads the local CVE corpus into ChromaDB (`threatmind_cves`).
 5. **Inference, SOC Console & Drift Monitoring (`src/serving/api.py`)**: Exposes `/ui` (interactive SOC console), `/predict` (single-pass classification + Autoencoder + TreeSHAP in `15.9 ms` p50), `/monitoring/drift` (symmetric KL divergence), and `/agent/query` (`X-API-Key` protected LangGraph ReAct investigations).
 
