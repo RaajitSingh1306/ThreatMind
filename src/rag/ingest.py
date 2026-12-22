@@ -42,7 +42,7 @@ def _chunk_text(text: str, chunk_size: int = CHUNK_SIZE, overlap: int = CHUNK_OV
         end = start + char_size
         chunks.append(text[start:end])
         start += char_size - char_overlap
-    return [c.strip() for c in chunks if c.strip()]
+    return [chunk.strip() for chunk in chunks if chunk.strip()]
 
 
 def fetch_nvd_cves(year: int, api_key: str | None = None) -> list[dict]:
@@ -65,11 +65,11 @@ def fetch_nvd_cves(year: int, api_key: str | None = None) -> list[dict]:
             "resultsPerPage": results_per_page,
         }
         try:
-            resp = requests.get(NVD_BASE, params=params, headers=headers, timeout=30)
-            resp.raise_for_status()
-            data = resp.json()
-        except Exception as e:
-            log.error("NVD fetch error", error=str(e))
+            response = requests.get(NVD_BASE, params=params, headers=headers, timeout=30)
+            response.raise_for_status()
+            data = response.json()
+        except Exception as exc:
+            log.error("NVD fetch error", error=str(exc))
             break
 
         vulnerabilities = data.get("vulnerabilities", [])
@@ -93,7 +93,10 @@ def _extract_cve_text(vuln: dict) -> tuple[str, dict]:
 
     # Description
     descriptions = cve.get("descriptions", [])
-    desc = next((d["value"] for d in descriptions if d.get("lang") == "en"), "")
+    description = next(
+        (desc_entry["value"] for desc_entry in descriptions if desc_entry.get("lang") == "en"),
+        "",
+    )
 
     # CVSS score
     metrics = cve.get("metrics", {})
@@ -101,23 +104,23 @@ def _extract_cve_text(vuln: dict) -> tuple[str, dict]:
     severity = None
     for key in ["cvssMetricV31", "cvssMetricV30", "cvssMetricV2"]:
         if key in metrics and metrics[key]:
-            m = metrics[key][0]
-            score = m.get("cvssData", {}).get("baseScore")
-            severity = m.get("cvssData", {}).get("baseSeverity")
+            metric_entry = metrics[key][0]
+            score = metric_entry.get("cvssData", {}).get("baseScore")
+            severity = metric_entry.get("cvssData", {}).get("baseSeverity")
             break
 
     # CWEs
     weaknesses = cve.get("weaknesses", [])
     cwes = []
-    for w in weaknesses:
-        for d in w.get("description", []):
-            if d.get("lang") == "en":
-                cwes.append(d["value"])
+    for weakness in weaknesses:
+        for desc_entry in weakness.get("description", []):
+            if desc_entry.get("lang") == "en":
+                cwes.append(desc_entry["value"])
 
     # Published date
     published = cve.get("published", "")
 
-    text = f"CVE ID: {cve_id}\nDescription: {desc}"
+    text = f"CVE ID: {cve_id}\nDescription: {description}"
     if cwes:
         text += f"\nWeaknesses: {', '.join(cwes)}"
     if score:
@@ -184,22 +187,25 @@ def ingest_from_dir(corpus_dir: str, collection_name: str, persist_dir: str) -> 
     total = 0
     docs, metas, ids = [], [], []
 
-    for f in files:
-        if f.suffix.lower() == ".json":
+    for corpus_file in files:
+        if corpus_file.suffix.lower() == ".json":
             try:
-                data = json.loads(f.read_text(encoding="utf-8", errors="ignore"))
+                data = json.loads(corpus_file.read_text(encoding="utf-8", errors="ignore"))
                 if isinstance(data, list):
                     for item in data:
-                        cve_id = item.get("cve_id", f.stem)
+                        cve_id = item.get("cve_id", corpus_file.stem)
                         title = item.get("title", "")
-                        desc = item.get("description", "")
+                        description = item.get("description", "")
                         mitigation = item.get("mitigation", "")
                         cwes = item.get("cwes", [])
                         score = item.get("cvss_score", 0.0)
                         severity = item.get("severity", "UNKNOWN")
                         attack_type = item.get("attack_type", "")
 
-                        doc_text = f"Identifier: {cve_id}\nTitle: {title}\nAttack Type: {attack_type}\nDescription: {desc}"
+                        doc_text = (
+                            f"Identifier: {cve_id}\nTitle: {title}\n"
+                            f"Attack Type: {attack_type}\nDescription: {description}"
+                        )
                         if cwes:
                             doc_text += f"\nWeaknesses: {', '.join(cwes)}"
                         if score:
@@ -218,27 +224,27 @@ def ingest_from_dir(corpus_dir: str, collection_name: str, persist_dir: str) -> 
                                     "severity": str(severity or "UNKNOWN"),
                                     "cwes": json.dumps(cwes),
                                     "attack_type": str(attack_type),
-                                    "source": f.name,
+                                    "source": corpus_file.name,
                                 }
                             )
                     continue
-            except Exception as e:
+            except Exception as exc:
                 log.warning(
                     "Failed structured JSON parse, falling back to raw text",
-                    file=f.name,
-                    error=str(e),
+                    file=corpus_file.name,
+                    error=str(exc),
                 )
 
         # Fallback for plain text or unstructured JSON
-        text = f.read_text(encoding="utf-8", errors="ignore")
+        text = corpus_file.read_text(encoding="utf-8", errors="ignore")
         chunks = _chunk_text(text)
         for i, chunk in enumerate(chunks):
             docs.append(chunk)
-            ids.append(f"{f.stem}_chunk{i}_{len(ids)}")
+            ids.append(f"{corpus_file.stem}_chunk{i}_{len(ids)}")
             metas.append(
                 {
-                    "source": f.name,
-                    "cve_id": f.stem,
+                    "source": corpus_file.name,
+                    "cve_id": corpus_file.stem,
                     "score": 0.0,
                     "severity": "UNKNOWN",
                     "cwes": "[]",
@@ -259,6 +265,7 @@ def ingest_from_dir(corpus_dir: str, collection_name: str, persist_dir: str) -> 
 
 
 def main() -> None:
+    """CLI entry point for ingesting NVD or local CVE corpora into ChromaDB."""
     parser = argparse.ArgumentParser(description="ThreatMind RAG ingestion")
     parser.add_argument(
         "--year", type=int, action="append", dest="years", help="NVD year to fetch (repeatable)"
@@ -271,12 +278,12 @@ def main() -> None:
     api_key = os.getenv("NVD_API_KEY") or None
 
     if args.years:
-        n = ingest_from_nvd(args.years, args.collection, args.persist_dir, api_key)
-        log.info("NVD ingest complete", total_chunks=n)
+        chunk_count = ingest_from_nvd(args.years, args.collection, args.persist_dir, api_key)
+        log.info("NVD ingest complete", total_chunks=chunk_count)
 
     if args.corpus_dir:
-        n = ingest_from_dir(args.corpus_dir, args.collection, args.persist_dir)
-        log.info("Local corpus ingest complete", total_chunks=n)
+        chunk_count = ingest_from_dir(args.corpus_dir, args.collection, args.persist_dir)
+        log.info("Local corpus ingest complete", total_chunks=chunk_count)
 
     if not args.years and not args.corpus_dir:
         log.info("No source specified — fetching 2023+2024 from NVD by default")

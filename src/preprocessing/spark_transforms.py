@@ -138,7 +138,9 @@ LABEL_MAP = {
     "Heartbleed": 14,
 }
 
-FEATURE_COLS: list[str] = [v for k, v in RENAME_MAP.items() if k != " Label"]
+FEATURE_COLS: list[str] = [
+    target_name for raw_name, target_name in RENAME_MAP.items() if raw_name != " Label"
+]
 
 
 def _load_csv(path: Path) -> pd.DataFrame:
@@ -172,7 +174,7 @@ def _clean_df(df: pd.DataFrame) -> pd.DataFrame:
     df.replace([np.inf, -np.inf], np.nan, inplace=True)
 
     # Drop rows with NaN in features
-    df.dropna(subset=[c for c in FEATURE_COLS if c in df.columns], inplace=True)
+    df.dropna(subset=[col for col in FEATURE_COLS if col in df.columns], inplace=True)
 
     return df
 
@@ -183,24 +185,24 @@ def deduplicate_cicids(df: pd.DataFrame, drop_redundant_cols: bool = True) -> pd
     2. Remove exact duplicate (features + label) rows.
     3. Remove contradictory rows whose identical feature vector appears under multiple labels.
     """
-    out = df.copy()
+    result = df.copy()
     if drop_redundant_cols:
-        drop_now = [c for c in REDUNDANT_COLS if c in out.columns]
+        drop_now = [col for col in REDUNDANT_COLS if col in result.columns]
         if drop_now:
-            out = out.drop(columns=drop_now)
+            result = result.drop(columns=drop_now)
 
-    feat_cols = [c for c in FEATURE_COLS if c in out.columns]
-    before = len(out)
-    out = out.drop_duplicates(subset=[*feat_cols, "label"]).copy()
-    exact_removed = before - len(out)
+    feat_cols = [col for col in FEATURE_COLS if col in result.columns]
+    before = len(result)
+    result = result.drop_duplicates(subset=[*feat_cols, "label"]).copy()
+    exact_removed = before - len(result)
 
     # Drop conflicting-label identical feature rows
-    if feat_cols and len(out) > 1:
-        nunique_labels = out.groupby(feat_cols, dropna=False)["label"].transform("nunique")
+    if feat_cols and len(result) > 1:
+        nunique_labels = result.groupby(feat_cols, dropna=False)["label"].transform("nunique")
         conflict_mask = nunique_labels > 1
         conflict_removed = int(conflict_mask.sum())
         if conflict_removed:
-            out = out.loc[~conflict_mask].copy()
+            result = result.loc[~conflict_mask].copy()
     else:
         conflict_removed = 0
 
@@ -209,9 +211,9 @@ def deduplicate_cicids(df: pd.DataFrame, drop_redundant_cols: bool = True) -> pd
         rows_in=before,
         exact_dups_removed=exact_removed,
         conflicting_label_rows_removed=conflict_removed,
-        rows_out=len(out),
+        rows_out=len(result),
     )
-    return out.reset_index(drop=True)
+    return result.reset_index(drop=True)
 
 
 def run_transforms(
@@ -232,15 +234,15 @@ def run_transforms(
         log.error("No CSV files found", input_dir=str(input_path))
         sys.exit(1)
 
-    log.info("Found CSV files", count=len(csv_files), files=[f.name for f in csv_files])
+    log.info("Found CSV files", count=len(csv_files), files=[csv_file.name for csv_file in csv_files])
 
     frames: list[pd.DataFrame] = []
-    for f in csv_files:
-        log.info("Loading", file=f.name, size_mb=round(f.stat().st_size / 1e6, 1))
-        df = _load_csv(f)
+    for csv_file in csv_files:
+        log.info("Loading", file=csv_file.name, size_mb=round(csv_file.stat().st_size / 1e6, 1))
+        df = _load_csv(csv_file)
         df = _clean_df(df)
         frames.append(df)
-        log.info("Cleaned", file=f.name, rows=len(df))
+        log.info("Cleaned", file=csv_file.name, rows=len(df))
 
     combined = pd.concat(frames, ignore_index=True)
     combined = deduplicate_cicids(combined, drop_redundant_cols=drop_redundant_cols)
@@ -276,14 +278,15 @@ def run_transforms(
     )
 
     # DuckDB quick stats
-    con = duckdb.connect()
-    stats = con.execute(
+    conn = duckdb.connect()
+    stats = conn.execute(
         f"SELECT label_str, COUNT(*) as n FROM read_parquet('{train_out}') GROUP BY label_str ORDER BY n DESC"
     ).fetchdf()
     log.info("Label distribution (train)", stats=stats.to_dict("records"))
 
 
 def main() -> None:
+    """CLI entry point for CICIDS2017 preprocessing."""
     parser = argparse.ArgumentParser(description="ThreatMind — CICIDS2017 preprocessing")
     parser.add_argument("--input", default="archive", help="Directory containing raw CSVs")
     parser.add_argument(

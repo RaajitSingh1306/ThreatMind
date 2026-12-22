@@ -15,6 +15,28 @@ An end-to-end cybersecurity threat intelligence platform that unifies gradient-b
 
 ---
 
+## Quick Start & Repo Layout
+
+```bash
+pip install -r requirements.txt
+uvicorn src.serving.api:app --port 8000   # SOC console at /ui, OpenAPI at /docs
+python -m pytest -q                       # Run unit & API integration tests
+python scripts/make_results.py --check    # Verify Section 8 matches reports/*.json
+```
+
+| Path | Responsibility |
+|---|---|
+| `src/preprocessing/` | CICIDS2017 cleaning/deduplication (`spark_transforms.py`) & 11 derived flow features (`feature_engineering.py`) |
+| `src/ml/` | XGBoost/LightGBM pipeline (`pipeline.py`), benign PyTorch Autoencoder (`autoencoder.py`), metrics (`evaluation.py`), training CLI (`train.py`) |
+| `src/rag/` | NVD/local CVE ingestion (`ingest.py`) & ChromaDB + LLM retriever (`retriever.py`) |
+| `src/agent/` | LangGraph ReAct state graph (`graph.py`), tools (`tools.py`), and prompts (`prompts.py`) |
+| `src/serving/` | FastAPI gateway (`api.py`), Pydantic schemas (`schemas.py`), and SOC web console (`static/index.html`) |
+| `monitoring/` | Symmetric KL prediction-score drift detector (`drift_detector.py`) |
+| `scripts/` | Autoencoder per-class audit, API latency check, sample generator, and README results checker |
+| `tests/` | Unit & integration tests (baseline: 30 passing) |
+
+---
+
 ## Table of Contents
 
 - [1. What This Project Does](#1-what-this-project-does)

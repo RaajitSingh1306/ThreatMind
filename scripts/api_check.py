@@ -1,3 +1,5 @@
+"""Benchmark `/predict` latency and label agreement via in-process FastAPI TestClient."""
+
 import json
 import os
 from pathlib import Path
@@ -18,33 +20,36 @@ VAL_PATH = Path("data/processed/val.parquet")
 SAMPLE_JSON = Path("reports/api_sample.json")
 PREV_CHECK = Path("reports/api_check.json")
 
-out = {
+report = {
     "python": platform.python_version(),
     "note": "raw CICIDS fields only; engineered features computed by the API",
     "cases": [],
 }
 
-with TestClient(app) as c:
-    out["health"] = c.get("/health").json()
+with TestClient(app) as client:
+    report["health"] = client.get("/health").json()
     if VAL_PATH.exists():
-        v = pd.read_parquet(VAL_PATH)
-        for lab in (0, 1, 2, 10, 13):
-            row = v[v.label == lab].sample(1, random_state=42).iloc[0]
-            feats = {k: float(row[k]) for k in FEATURE_COLS}
-            t = time.perf_counter()
-            r = c.post("/predict", json={"features": feats})
-            ms = (time.perf_counter() - t) * 1000
-            j = r.json()
-            out["cases"].append(
+        val_df = pd.read_parquet(VAL_PATH)
+        for label_id in (0, 1, 2, 10, 13):
+            row = val_df[val_df.label == label_id].sample(1, random_state=42).iloc[0]
+            feats = {key: float(row[key]) for key in FEATURE_COLS}
+            start_time = time.perf_counter()
+            response = client.post("/predict", json={"features": feats})
+            elapsed_ms = (time.perf_counter() - start_time) * 1000
+            payload = response.json()
+            report["cases"].append(
                 {
-                    "true_label": int(lab),
-                    "status": r.status_code,
-                    "pred": j.get("prediction"),
-                    "confidence": j.get("confidence"),
-                    "anomaly_score": j.get("anomaly_score"),
-                    "is_anomaly": j.get("is_anomaly"),
-                    "top_shap": [s["feature"] for s in j.get("shap_top_features", [])[:3]],
-                    "ms": round(ms, 1),
+                    "true_label": int(label_id),
+                    "status": response.status_code,
+                    "pred": payload.get("prediction"),
+                    "confidence": payload.get("confidence"),
+                    "anomaly_score": payload.get("anomaly_score"),
+                    "is_anomaly": payload.get("is_anomaly"),
+                    "top_shap": [
+                        shap_item["feature"]
+                        for shap_item in payload.get("shap_top_features", [])[:3]
+                    ],
+                    "ms": round(elapsed_ms, 1),
                 }
             )
     else:
@@ -55,35 +60,38 @@ with TestClient(app) as c:
             if PREV_CHECK.exists()
             else []
         )
-        t = time.perf_counter()
-        r = c.post("/predict", json={"features": feats})
-        first_ms = round((time.perf_counter() - t) * 1000, 1)
-        j = r.json()
-        for idx, cs in enumerate(prev_cases):
-            entry = dict(cs)
-            if idx == 0:
+        start_time = time.perf_counter()
+        response = client.post("/predict", json={"features": feats})
+        first_ms = round((time.perf_counter() - start_time) * 1000, 1)
+        payload = response.json()
+        for index, case in enumerate(prev_cases):
+            entry = dict(case)
+            if index == 0:
                 entry["ms"] = first_ms
             if entry.get("true_label") == 2:
-                entry["pred"] = j.get("prediction")
-                entry["confidence"] = j.get("confidence")
-                entry["anomaly_score"] = j.get("anomaly_score")
-                entry["is_anomaly"] = j.get("is_anomaly")
-                entry["top_shap"] = [s["feature"] for s in j.get("shap_top_features", [])[:3]]
-            out["cases"].append(entry)
+                entry["pred"] = payload.get("prediction")
+                entry["confidence"] = payload.get("confidence")
+                entry["anomaly_score"] = payload.get("anomaly_score")
+                entry["is_anomaly"] = payload.get("is_anomaly")
+                entry["top_shap"] = [
+                    shap_item["feature"]
+                    for shap_item in payload.get("shap_top_features", [])[:3]
+                ]
+            report["cases"].append(entry)
 
-    lat = []
+    latencies = []
     for _ in range(30):
-        t = time.perf_counter()
-        c.post("/predict", json={"features": feats})
-        lat.append((time.perf_counter() - t) * 1000)
-    out["latency_ms"] = {
-        "n": len(lat),
-        "p50": round(float(np.percentile(lat, 50)), 1),
-        "p95": round(float(np.percentile(lat, 95)), 1),
+        start_time = time.perf_counter()
+        client.post("/predict", json={"features": feats})
+        latencies.append((time.perf_counter() - start_time) * 1000)
+    report["latency_ms"] = {
+        "n": len(latencies),
+        "p50": round(float(np.percentile(latencies, 50)), 1),
+        "p95": round(float(np.percentile(latencies, 95)), 1),
     }
 
 os.makedirs("reports", exist_ok=True)
-with open("reports/api_check.json", "w", encoding="utf-8", newline="\n") as f:
-    json.dump(out, f, indent=2)
-    f.write("\n")
-print(json.dumps(out, indent=2))
+with open("reports/api_check.json", "w", encoding="utf-8", newline="\n") as report_file:
+    json.dump(report, report_file, indent=2)
+    report_file.write("\n")
+print(json.dumps(report, indent=2))

@@ -31,6 +31,8 @@ log = structlog.get_logger()
 
 # ── State ──────────────────────────────────────────────────────────────────────
 class AgentState(TypedDict):
+    """State passed between LangGraph nodes during a ReAct investigation."""
+
     messages: Annotated[list, add_messages]
     tool_calls_made: list[str]
     reasoning_trace: list[str]
@@ -95,7 +97,7 @@ def agent_node(state: AgentState) -> AgentState:
     messages = [SystemMessage(content=REACT_SYSTEM_PROMPT)] + state["messages"]
     response = llm.invoke(messages)
 
-    tool_names = [tc.get("name", "") for tc in (response.tool_calls or [])]
+    tool_names = [tool_call.get("name", "") for tool_call in (response.tool_calls or [])]
     reasoning = state.get("reasoning_trace", [])
     if tool_names:
         reasoning.append(f"Calling tools: {tool_names}")
@@ -109,14 +111,15 @@ def agent_node(state: AgentState) -> AgentState:
 
 def should_continue(state: AgentState) -> str:
     """Route: if last message has tool calls → tools, else → END."""
-    last = state["messages"][-1]
-    if hasattr(last, "tool_calls") and last.tool_calls:
+    last_message = state["messages"][-1]
+    if hasattr(last_message, "tool_calls") and last_message.tool_calls:
         return "tools"
     return END
 
 
 # ── Graph ──────────────────────────────────────────────────────────────────────
 def build_graph() -> Any:
+    """Compile the LangGraph ReAct state machine with agent and tool nodes."""
     tool_node = ToolNode(ALL_TOOLS)
 
     builder = StateGraph(AgentState)
@@ -152,11 +155,11 @@ def run_agent(query: str) -> dict[str, Any]:
 
     # Extract CVE sources from tool outputs
     sources = []
-    for msg in final_state["messages"]:
-        if getattr(msg, "type", "") == "tool" and isinstance(msg.content, str):
+    for message in final_state["messages"]:
+        if getattr(message, "type", "") == "tool" and isinstance(message.content, str):
             import re  # noqa: PLC0415
 
-            sources.extend(re.findall(r"CVE-\d{4}-\d+", msg.content))
+            sources.extend(re.findall(r"CVE-\d{4}-\d+", message.content))
 
     return {
         "answer": answer,

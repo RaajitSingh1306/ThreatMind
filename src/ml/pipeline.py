@@ -87,19 +87,19 @@ def build_pipeline(n_classes: int = 15, n_jobs: int = -1) -> Pipeline:
             random_state=42,
             verbose=-1,
         )
-        clf = VotingClassifier(
+        classifier = VotingClassifier(
             estimators=[("xgb", xgb), ("lgb", lgb)],
             voting="soft",
             n_jobs=1,  # inner models already parallelise
         )
     else:
-        clf = xgb
+        classifier = xgb
 
     pipeline = Pipeline(
         [
             ("imputer", SimpleImputer(strategy="median")),
             ("scaler", StandardScaler()),
-            ("classifier", clf),
+            ("classifier", classifier),
         ]
     )
     return pipeline
@@ -110,10 +110,10 @@ def compute_capped_sample_weights(y: np.ndarray, max_ratio: float = 50.0) -> np.
     classes, counts = np.unique(y, return_counts=True)
     max_count = float(counts.max())
     class_weights = {
-        int(c): float(min(max_ratio, np.sqrt(max_count / max(float(cnt), 1.0))))
-        for c, cnt in zip(classes, counts, strict=True)
+        int(class_id): float(min(max_ratio, np.sqrt(max_count / max(float(count), 1.0))))
+        for class_id, count in zip(classes, counts, strict=True)
     }
-    return np.array([class_weights[int(lbl)] for lbl in y], dtype=np.float32)
+    return np.array([class_weights[int(label_id)] for label_id in y], dtype=np.float32)
 
 
 def select_served_estimator(
@@ -126,23 +126,23 @@ def select_served_estimator(
     validation Macro F1 (`0.897` vs `0.878` equal soft vote) at ~2x lower inference latency.
     Pass `preferred='soft_vote'` or `'xgb'` to override.
     """
-    clf = pipeline.named_steps["classifier"]
+    classifier = pipeline.named_steps["classifier"]
     if (
         preferred != "soft_vote"
-        and hasattr(clf, "named_estimators_")
-        and preferred in clf.named_estimators_
+        and hasattr(classifier, "named_estimators_")
+        and preferred in classifier.named_estimators_
     ):
-        return clf.named_estimators_[preferred], preferred
-    return clf, "soft_vote" if hasattr(clf, "named_estimators_") else "single"
+        return classifier.named_estimators_[preferred], preferred
+    return classifier, "soft_vote" if hasattr(classifier, "named_estimators_") else "single"
 
 
 def build_shap_explainer(pipeline: Pipeline, member: str = "lgb") -> Any:
     """Build the TreeExplainer once for the served tree estimator; reuse across requests."""
-    clf = pipeline.named_steps["classifier"]
-    if hasattr(clf, "named_estimators_"):
-        target = member if member in clf.named_estimators_ else "xgb"
-        return shap.TreeExplainer(clf.named_estimators_[target])
-    return shap.TreeExplainer(clf)
+    classifier = pipeline.named_steps["classifier"]
+    if hasattr(classifier, "named_estimators_"):
+        target = member if member in classifier.named_estimators_ else "xgb"
+        return shap.TreeExplainer(classifier.named_estimators_[target])
+    return shap.TreeExplainer(classifier)
 
 
 def get_shap_top_features(
@@ -159,14 +159,15 @@ def get_shap_top_features(
     Compute SHAP values for a single sample using the served tree sub-model.
     Accepts pre-computed `X_transformed` to avoid redundant imputer+scaler passes.
     """
-    clf = pipeline.named_steps["classifier"]
-    if hasattr(clf, "estimators_") and hasattr(clf, "estimators"):
+    classifier = pipeline.named_steps["classifier"]
+    if hasattr(classifier, "estimators_") and hasattr(classifier, "estimators"):
         name_to_fitted = {
-            name: fitted for (name, _), fitted in zip(clf.estimators, clf.estimators_, strict=False)
+            name: fitted
+            for (name, _), fitted in zip(classifier.estimators, classifier.estimators_, strict=False)
         }
         tree_model = name_to_fitted.get(member) or name_to_fitted["xgb"]
     else:
-        tree_model = clf
+        tree_model = classifier
 
     if X_transformed is None:
         X_transformed = pipeline[:-1].transform(X_sample)
@@ -179,41 +180,43 @@ def get_shap_top_features(
     #   (n_samples, n_features) for binary
     #   (n_samples, n_features, n_classes) for multi-class
     # Older SHAP returns a list of per-class arrays.
-    sv = np.array(shap_values) if not isinstance(shap_values, np.ndarray) else shap_values
-    if sv.ndim == 3 and class_index is not None:
-        mean_shap_1d = sv[0, :, class_index]  # signed SHAP for the predicted class
-    elif sv.ndim == 3:
+    shap_array = np.array(shap_values) if not isinstance(shap_values, np.ndarray) else shap_values
+    if shap_array.ndim == 3 and class_index is not None:
+        mean_shap_1d = shap_array[0, :, class_index]  # signed SHAP for the predicted class
+    elif shap_array.ndim == 3:
         # (n_samples, n_features, n_classes) → mean |shap| across classes
-        mean_shap_1d = np.mean(np.abs(sv[0]), axis=-1)  # shape: (n_features,)
-    elif sv.ndim == 2:
-        mean_shap_1d = np.abs(sv[0])  # shape: (n_features,)
+        mean_shap_1d = np.mean(np.abs(shap_array[0]), axis=-1)  # shape: (n_features,)
+    elif shap_array.ndim == 2:
+        mean_shap_1d = np.abs(shap_array[0])  # shape: (n_features,)
     else:
         # list of (n_samples, n_features) arrays — old SHAP API
-        sv_stack = np.stack(
-            [np.abs(arr[0]) for arr in shap_values], axis=-1
+        shap_stack = np.stack(
+            [np.abs(class_shap[0]) for class_shap in shap_values], axis=-1
         )  # (n_features, n_classes)
-        mean_shap_1d = np.mean(sv_stack, axis=-1)
+        mean_shap_1d = np.mean(shap_stack, axis=-1)
 
     assert mean_shap_1d.ndim == 1, f"Expected 1D mean_shap, got shape {mean_shap_1d.shape}"
     sorted_indices = list(np.argsort(np.abs(mean_shap_1d))[::-1][:top_n])
 
     return [
         {
-            "feature": feature_names[int(idx)],
-            "value": float(X_sample[0, int(idx)]),
-            "shap": round(float(mean_shap_1d[int(idx)]), 4),
+            "feature": feature_names[int(feature_index)],
+            "value": float(X_sample[0, int(feature_index)]),
+            "shap": round(float(mean_shap_1d[int(feature_index)]), 4),
         }
-        for idx in sorted_indices
+        for feature_index in sorted_indices
     ]
 
 
 def save_pipeline(pipeline: Pipeline, path: str) -> None:
+    """Serialize a fitted sklearn pipeline to disk using joblib."""
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     joblib.dump(pipeline, path)
     log.info("Saved pipeline", path=path)
 
 
 def load_pipeline(path: str) -> Pipeline:
+    """Load a serialized sklearn pipeline from disk using joblib."""
     pipeline = joblib.load(path)
     log.info("Loaded pipeline", path=path)
     return pipeline

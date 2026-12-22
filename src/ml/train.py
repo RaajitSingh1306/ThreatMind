@@ -52,6 +52,7 @@ from src.preprocessing.spark_transforms import FEATURE_COLS  # noqa: E402
 
 
 def load_data(processed_dir: str) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Load preprocessed train and validation Parquet splits from disk."""
     train = pd.read_parquet(Path(processed_dir) / "train.parquet")
     val = pd.read_parquet(Path(processed_dir) / "val.parquet")
     log.info("Data loaded", train_rows=len(train), val_rows=len(val))
@@ -59,9 +60,10 @@ def load_data(processed_dir: str) -> tuple[pd.DataFrame, pd.DataFrame]:
 
 
 def get_feature_matrix(df: pd.DataFrame) -> tuple[np.ndarray, np.ndarray, list[str]]:
+    """Compute engineered flow features and return `(X, y, feature_names)`."""
     df = add_flow_features(df)
-    base_features = [c for c in FEATURE_COLS if c in df.columns]
-    eng_features = [c for c in ENGINEERED_FEATURES if c in df.columns]
+    base_features = [col for col in FEATURE_COLS if col in df.columns]
+    eng_features = [col for col in ENGINEERED_FEATURES if col in df.columns]
     all_features = base_features + eng_features
     X = df[all_features].values.astype(np.float32)
     y = df["label"].values.astype(int)
@@ -69,24 +71,27 @@ def get_feature_matrix(df: pd.DataFrame) -> tuple[np.ndarray, np.ndarray, list[s
 
 
 def _env_versions() -> dict:
-    import importlib.metadata as md
+    """Collect Python, platform, and core ML library versions for the run record."""
+    import importlib.metadata as importlib_metadata
 
-    out = {"python": platform.python_version(), "platform": platform.platform()}
+    versions = {"python": platform.python_version(), "platform": platform.platform()}
     for pkg in ("numpy", "pandas", "scikit-learn", "xgboost", "lightgbm", "torch", "shap"):
         try:
-            out[pkg] = md.version(pkg)
-        except md.PackageNotFoundError:
-            out[pkg] = None
-    return out
+            versions[pkg] = importlib_metadata.version(pkg)
+        except importlib_metadata.PackageNotFoundError:
+            versions[pkg] = None
+    return versions
 
 
-def _json_default(o):
-    return o.item() if hasattr(o, "item") else str(o)
+def _json_default(obj):
+    """JSON serializer fallback for NumPy scalars and other non-native objects."""
+    return obj.item() if hasattr(obj, "item") else str(obj)
 
 
 def _label_counts(y: np.ndarray) -> dict:
-    vals, counts = np.unique(y, return_counts=True)
-    return {int(v): int(c) for v, c in zip(vals, counts, strict=True)}
+    """Return a `{label_id: count}` mapping for an integer label array."""
+    values, counts = np.unique(y, return_counts=True)
+    return {int(value): int(count) for value, count in zip(values, counts, strict=True)}
 
 
 def train(
@@ -96,6 +101,7 @@ def train(
     autoencoder_epochs: int = 15,
     sample_rows: int = 0,
 ) -> None:
+    """Train the classifier ensemble and benign-only autoencoder, logging runs to MLflow."""
     mlflow.set_tracking_uri(os.getenv("MLFLOW_TRACKING_URI", "sqlite:///mlruns.db"))
     mlflow.set_experiment(experiment_name)
 
@@ -110,10 +116,16 @@ def train(
     if sample_rows:  # smoke-test mode: cap rows per class, keep every class
         cap = max(1, sample_rows // 15)
         train_df = pd.concat(
-            [g.sample(min(len(g), cap), random_state=SEED) for _, g in train_df.groupby("label")]
+            [
+                group_df.sample(min(len(group_df), cap), random_state=SEED)
+                for _, group_df in train_df.groupby("label")
+            ]
         )
         val_df = pd.concat(
-            [g.sample(min(len(g), cap), random_state=SEED) for _, g in val_df.groupby("label")]
+            [
+                group_df.sample(min(len(group_df), cap), random_state=SEED)
+                for _, group_df in val_df.groupby("label")
+            ]
         )
         log.warning("SMOKE MODE: sampled data, do not quote these results", sample_rows=sample_rows)
     X_train, y_train, feature_names = get_feature_matrix(train_df)
@@ -139,12 +151,12 @@ def train(
         pipeline.fit(X_train, y_train, classifier__sample_weight=sample_weights)
 
         y_proba = pipeline.predict_proba(X_val)
-        clf_classes_arr = pipeline.classes_
-        y_pred = clf_classes_arr[np.argmax(y_proba, axis=1)]
+        classifier_classes = pipeline.classes_
+        y_pred = classifier_classes[np.argmax(y_proba, axis=1)]
 
         # Persist drift baseline from validation probabilities
-        drift_det = DriftDetector.from_training_data(y_proba)
-        drift_det.save(str(Path(model_dir) / "drift_baseline.json"))
+        drift_detector = DriftDetector.from_training_data(y_proba)
+        drift_detector.save(str(Path(model_dir) / "drift_baseline.json"))
 
         metrics = evaluate_classifier(y_val, y_pred, y_proba, LABEL_NAMES, output_dir="reports")
 
@@ -166,13 +178,17 @@ def train(
             ),
         }
         # Sub-model health check: a broken member silently drags the soft vote down
-        clf_step = pipeline.named_steps["classifier"]
+        classifier_step = pipeline.named_steps["classifier"]
         member_f1 = {}
-        if hasattr(clf_step, "named_estimators_"):
-            Xv_s = pipeline[:-1].transform(X_val)
-            for nm, est in clf_step.named_estimators_.items():
-                pm = clf_step.classes_[est.predict_proba(Xv_s).argmax(1)]
-                member_f1[nm] = float(f1_score(y_val, pm, average="macro", zero_division=0))
+        if hasattr(classifier_step, "named_estimators_"):
+            X_val_scaled_step = pipeline[:-1].transform(X_val)
+            for member_name, estimator in classifier_step.named_estimators_.items():
+                member_pred = classifier_step.classes_[
+                    estimator.predict_proba(X_val_scaled_step).argmax(1)
+                ]
+                member_f1[member_name] = float(
+                    f1_score(y_val, member_pred, average="macro", zero_division=0)
+                )
             if record_clf["f1_macro"] < max(member_f1.values()) - 0.05:
                 log.warning(
                     "Ensemble worse than its best member",
@@ -230,12 +246,12 @@ def train(
 
         # Evaluate on val: anomaly = non-BENIGN
         y_binary = (y_val != 0).astype(int)
-        X_val_s = prep.transform(X_val).astype(np.float32)
-        scores = detector.anomaly_score(X_val_s)
+        X_val_scaled = prep.transform(X_val).astype(np.float32)
+        scores = detector.anomaly_score(X_val_scaled)
         ae_metrics = evaluate_anomaly_detector(y_binary, scores, output_dir="reports")
 
         # Metrics at the threshold actually deployed (95th pct of benign train error)
-        flags, _ = detector.predict_anomaly(X_val_s)
+        flags, _ = detector.predict_anomaly(X_val_scaled)
         tp = int(((flags == 1) & (y_binary == 1)).sum())
         fp = int(((flags == 1) & (y_binary == 0)).sum())
         fn = int(((flags == 0) & (y_binary == 1)).sum())
@@ -258,13 +274,13 @@ def train(
         "data": {
             "dir": processed_dir,
             "files": {
-                p.name: {
-                    "bytes": p.stat().st_size,
+                parquet_path.name: {
+                    "bytes": parquet_path.stat().st_size,
                     "modified_utc": datetime.fromtimestamp(
-                        p.stat().st_mtime, timezone.utc
+                        parquet_path.stat().st_mtime, timezone.utc
                     ).isoformat(timespec="seconds"),
                 }
-                for p in sorted(Path(processed_dir).glob("*.parquet"))
+                for parquet_path in sorted(Path(processed_dir).glob("*.parquet"))
             },
             "n_train": int(len(X_train)),
             "n_val": int(len(X_val)),
@@ -289,15 +305,16 @@ def train(
             "attack_share_val": attack_share,
         },
     }
-    rec_path = Path("reports") / "run_record.json"
-    rec_path.parent.mkdir(parents=True, exist_ok=True)
-    rec_path.write_text(json.dumps(record, indent=2, default=_json_default))
-    log.info("Run record written", path=str(rec_path))
+    record_path = Path("reports") / "run_record.json"
+    record_path.parent.mkdir(parents=True, exist_ok=True)
+    record_path.write_text(json.dumps(record, indent=2, default=_json_default))
+    log.info("Run record written", path=str(record_path))
 
     log.info("Training complete. All artifacts saved.", model_dir=model_dir)
 
 
 def main() -> None:
+    """CLI entry point for ThreatMind model training."""
     parser = argparse.ArgumentParser(description="ThreatMind model training")
     parser.add_argument("--processed-dir", default="data/processed")
     parser.add_argument("--model-dir", default="models")

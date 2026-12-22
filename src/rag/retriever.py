@@ -35,8 +35,8 @@ def _get_llm_client():
         model = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
 
         def chat(messages: list[dict]) -> str:
-            resp = client.chat.completions.create(model=model, messages=messages, max_tokens=1024)
-            return resp.choices[0].message.content
+            response = client.chat.completions.create(model=model, messages=messages, max_tokens=1024)
+            return response.choices[0].message.content
 
         return chat
 
@@ -47,14 +47,14 @@ def _get_llm_client():
         api_key = os.getenv("TOGETHER_API_KEY")
 
         def chat(messages: list[dict]) -> str:
-            resp = requests.post(
+            response = requests.post(
                 "https://api.together.xyz/v1/chat/completions",
                 headers={"Authorization": f"Bearer {api_key}"},
                 json={"model": model, "messages": messages, "max_tokens": 1024},
                 timeout=60,
             )
-            resp.raise_for_status()
-            return resp.json()["choices"][0]["message"]["content"]
+            response.raise_for_status()
+            return response.json()["choices"][0]["message"]["content"]
 
         return chat
 
@@ -65,13 +65,13 @@ def _get_llm_client():
         model = os.getenv("OLLAMA_MODEL", "llama3.2")
 
         def chat(messages: list[dict]) -> str:
-            resp = requests.post(
+            response = requests.post(
                 f"{base_url}/api/chat",
                 json={"model": model, "messages": messages, "stream": False},
                 timeout=120,
             )
-            resp.raise_for_status()
-            return resp.json()["message"]["content"]
+            response.raise_for_status()
+            return response.json()["message"]["content"]
 
         return chat
 
@@ -89,6 +89,7 @@ class ThreatRAG:
         persist_dir: str | None = None,
         collection_name: str | None = None,
     ):
+        """Initialize the persistent ChromaDB client, embedding function, and LLM backend."""
         self.persist_dir = persist_dir or os.getenv("CHROMA_PERSIST_DIR", "chroma_db")
         self.collection_name = collection_name or os.getenv("CHROMA_COLLECTION", "threatmind_cves")
 
@@ -115,8 +116,8 @@ class ThreatRAG:
         metas = results["metadatas"][0]
         distances = results["distances"][0]
         return [
-            {"text": doc, "metadata": meta, "distance": dist}
-            for doc, meta, dist in zip(docs, metas, distances, strict=False)
+            {"text": doc, "metadata": meta, "distance": distance}
+            for doc, meta, distance in zip(docs, metas, distances, strict=False)
         ]
 
     def answer(self, query: str, top_k: int = TOP_K) -> dict[str, Any]:
@@ -128,9 +129,13 @@ class ThreatRAG:
         if not chunks:
             return {"answer": "No relevant CVE data found.", "sources": [], "context_chunks": 0}
 
-        context = "\n\n---\n\n".join(c["text"] for c in chunks)
+        context = "\n\n---\n\n".join(chunk["text"] for chunk in chunks)
         sources = list(
-            {c["metadata"].get("cve_id", "") for c in chunks if c["metadata"].get("cve_id")}
+            {
+                chunk["metadata"].get("cve_id", "")
+                for chunk in chunks
+                if chunk["metadata"].get("cve_id")
+            }
         )
 
         system_prompt = (
@@ -147,12 +152,13 @@ class ThreatRAG:
                     {"role": "user", "content": user_message},
                 ]
             )
-        except Exception as e:
-            log.error("LLM call failed", error=str(e))
-            answer_text = f"LLM error: {e}. Retrieved context: {context[:500]}"
+        except Exception as exc:
+            log.error("LLM call failed", error=str(exc))
+            answer_text = f"LLM error: {exc}. Retrieved context: {context[:500]}"
 
         log.info("RAG answer generated", query=query[:60], sources=sources, chunks=len(chunks))
         return {"answer": answer_text, "sources": sources, "context_chunks": len(chunks)}
 
     def collection_size(self) -> int:
+        """Return the number of indexed chunks in the ChromaDB collection."""
         return self._collection.count()

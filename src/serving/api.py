@@ -92,20 +92,21 @@ def require_agent_auth(x_api_key: str | None = Header(default=None, alias="X-API
 
 
 def _resolve_preferred_member(model_dir: str) -> str:
+    """Resolve which classifier member to serve based on env var or saved run record."""
     env_pref = os.getenv("SERVED_MODEL", "").strip()
     if env_pref:
         return env_pref
-    rec_path = Path("reports") / "run_record.json"
-    if rec_path.exists():
+    record_path = Path("reports") / "run_record.json"
+    if record_path.exists():
         try:
-            rec = json.loads(rec_path.read_text(encoding="utf-8"))
-            clf_rec = rec.get("classifier", {})
-            if "best_served_member" in clf_rec:
-                return str(clf_rec["best_served_member"])
-            members = clf_rec.get("member_f1_macro", {})
+            record = json.loads(record_path.read_text(encoding="utf-8"))
+            classifier_record = record.get("classifier", {})
+            if "best_served_member" in classifier_record:
+                return str(classifier_record["best_served_member"])
+            members = classifier_record.get("member_f1_macro", {})
             if members:
                 top_name, top_f1 = max(members.items(), key=lambda kv: float(kv[1]))
-                if float(top_f1) > float(clf_rec.get("f1_macro", 0.0)):
+                if float(top_f1) > float(classifier_record.get("f1_macro", 0.0)):
                     return str(top_name)
         except Exception:
             pass
@@ -115,6 +116,7 @@ def _resolve_preferred_member(model_dir: str) -> str:
 # ── Startup / Shutdown ─────────────────────────────────────────────────────────
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    """Load pipeline, autoencoder, SHAP explainer, and drift detector on startup."""
     global _pipeline, _prep, _served_clf, _served_name, _classes
     global _feature_names, _detector, _label_names, _explainer, _drift_detector
 
@@ -133,12 +135,12 @@ async def lifespan(app: FastAPI):
         _prep = _pipeline[:-1]
         preferred = _resolve_preferred_member(model_dir)
         _served_clf, _served_name = select_served_estimator(_pipeline, preferred=preferred)
-        _classes = [int(c) for c in _pipeline.classes_]
+        _classes = [int(class_id) for class_id in _pipeline.classes_]
         _label_names = LABEL_NAMES
         try:
             _explainer = build_shap_explainer(_pipeline, member=_served_name)
-        except Exception as e:
-            log.warning("SHAP explainer unavailable", error=str(e))
+        except Exception as exc:
+            log.warning("SHAP explainer unavailable", error=str(exc))
         log.info("Pipeline loaded", path=str(pipeline_path), served=_served_name)
     else:
         _pipeline = None
@@ -196,9 +198,11 @@ app = FastAPI(
 )
 
 cors_origins = [
-    o.strip()
-    for o in os.getenv("CORS_ORIGINS", "http://localhost:8000,http://127.0.0.1:8000").split(",")
-    if o.strip()
+    origin.strip()
+    for origin in os.getenv(
+        "CORS_ORIGINS", "http://localhost:8000,http://127.0.0.1:8000"
+    ).split(",")
+    if origin.strip()
 ]
 app.add_middleware(
     CORSMiddleware,
@@ -211,6 +215,7 @@ app.add_middleware(
 # ── Middleware: timing + metrics ───────────────────────────────────────────────
 @app.middleware("http")
 async def track_metrics(request: Request, call_next):
+    """Record request counts, errors, and rolling latency metrics."""
     start = time.perf_counter()
     _metrics["total_requests"] += 1
     try:
@@ -242,9 +247,9 @@ def predict_flow_sync(feat_dict: dict[str, float]) -> dict[str, Any]:
 
     # 2. Single probability pass + argmax (no duplicate .predict() call)
     y_proba = np.asarray(_served_clf.predict_proba(X_scaled))[0]
-    best_idx = int(np.argmax(y_proba))
-    y_pred = _classes[best_idx] if _classes else best_idx
-    confidence = float(y_proba[best_idx])
+    best_index = int(np.argmax(y_proba))
+    y_pred = _classes[best_index] if _classes else best_index
+    confidence = float(y_proba[best_index])
     label = _label_names.get(int(y_pred), f"CLASS_{y_pred}")
     _proba_window.append(y_proba)
 
@@ -256,8 +261,8 @@ def predict_flow_sync(feat_dict: dict[str, float]) -> dict[str, Any]:
             flags, scores = _detector.evaluate_batch(X_scaled)
             is_anomaly = bool(flags[0])
             anomaly_score = float(scores[0])
-        except Exception as e:
-            log.warning("Autoencoder error", error=str(e))
+        except Exception as exc:
+            log.warning("Autoencoder error", error=str(exc))
 
     # 4. Pre-scaled TreeSHAP for the served classifier
     shap_features: list[dict[str, Any]] = []
@@ -270,12 +275,12 @@ def predict_flow_sync(feat_dict: dict[str, float]) -> dict[str, Any]:
             feature_names,
             top_n=10,
             explainer=_explainer,
-            class_index=best_idx,
+            class_index=best_index,
             X_transformed=X_scaled,
             member=_served_name,
         )
-    except Exception as e:
-        log.warning("SHAP error", error=str(e))
+    except Exception as exc:
+        log.warning("SHAP error", error=str(exc))
 
     return {
         "prediction": label,
@@ -290,11 +295,13 @@ def predict_flow_sync(feat_dict: dict[str, float]) -> dict[str, Any]:
 # ── Routes ─────────────────────────────────────────────────────────────────────
 @app.get("/", include_in_schema=False)
 async def root_redirect():
+    """Redirect the root path to the interactive SOC console."""
     return RedirectResponse(url="/ui")
 
 
 @app.get("/ui", include_in_schema=False)
 async def soc_ui():
+    """Serve the static SOC analyst console HTML bundle."""
     if not STATIC_HTML.exists():
         raise HTTPException(status_code=404, detail="UI bundle not found.")
     return FileResponse(STATIC_HTML)
@@ -302,6 +309,7 @@ async def soc_ui():
 
 @app.get("/health")
 async def health():
+    """Return service liveness, loaded artifact status, and served classifier name."""
     rag_ok = Path(os.getenv("CHROMA_PERSIST_DIR", "chroma_db")).exists()
     return HealthResponse(
         status="ok",
@@ -315,16 +323,17 @@ async def health():
 
 @app.get("/metrics")
 async def metrics():
+    """Return aggregate request counts, latency percentiles, and error rate."""
     total = _metrics["total_requests"]
-    avg_lat = _metrics["total_latency_ms"] / max(total, 1)
-    lats = list(_latency_window)
-    p50 = round(float(np.percentile(lats, 50)), 2) if lats else None
-    p95 = round(float(np.percentile(lats, 95)), 2) if lats else None
+    avg_latency_ms = _metrics["total_latency_ms"] / max(total, 1)
+    latencies = list(_latency_window)
+    p50 = round(float(np.percentile(latencies, 50)), 2) if latencies else None
+    p95 = round(float(np.percentile(latencies, 95)), 2) if latencies else None
     return MetricsResponse(
         total_requests=total,
         predict_requests=_metrics["predict_requests"],
         agent_requests=_metrics["agent_requests"],
-        avg_latency_ms=round(avg_lat, 2),
+        avg_latency_ms=round(avg_latency_ms, 2),
         p50_latency_ms=p50,
         p95_latency_ms=p95,
         error_rate=round(_metrics["errors"] / max(total, 1), 4),
@@ -333,6 +342,7 @@ async def metrics():
 
 @app.get("/monitoring/drift", response_model=DriftStatusResponse)
 async def monitoring_drift():
+    """Evaluate rolling symmetric KL divergence on recent prediction probabilities."""
     if _drift_detector is None:
         return DriftStatusResponse(
             kl_divergence=0.0,
@@ -350,33 +360,36 @@ async def monitoring_drift():
             reason="insufficient data (<10 predictions)",
         )
     window_arr = np.vstack(list(_proba_window))
-    res = _drift_detector.check(window_arr, window_label="live_api_window")
+    drift_result = _drift_detector.check(window_arr, window_label="live_api_window")
     return DriftStatusResponse(
-        kl_divergence=float(res["kl_divergence"]),
-        is_drifting=bool(res["is_drifting"]),
-        threshold=float(res["threshold"]),
-        window_size=int(res["window_size"]),
+        kl_divergence=float(drift_result["kl_divergence"]),
+        is_drifting=bool(drift_result["is_drifting"]),
+        threshold=float(drift_result["threshold"]),
+        window_size=int(drift_result["window_size"]),
     )
 
 
 @app.post("/predict", response_model=PredictResponse)
 async def predict(request_body: PredictRequest):
+    """Classify a single network flow, score anomaly error, and return top SHAP features."""
     if _pipeline is None:
         raise HTTPException(status_code=503, detail="Model not loaded. Run training first.")
 
     _metrics["predict_requests"] += 1
     try:
-        out = await run_in_threadpool(predict_flow_sync, request_body.features)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Prediction error: {e}") from e
+        prediction_result = await run_in_threadpool(predict_flow_sync, request_body.features)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Prediction error: {exc}") from exc
 
     return PredictResponse(
-        prediction=out["prediction"],
-        label_id=out["label_id"],
-        confidence=out["confidence"],
-        anomaly_score=out["anomaly_score"],
-        is_anomaly=out["is_anomaly"],
-        shap_top_features=[SHAPFeature(**s) for s in out["shap_top_features"]],
+        prediction=prediction_result["prediction"],
+        label_id=prediction_result["label_id"],
+        confidence=prediction_result["confidence"],
+        anomaly_score=prediction_result["anomaly_score"],
+        is_anomaly=prediction_result["is_anomaly"],
+        shap_top_features=[
+            SHAPFeature(**shap_item) for shap_item in prediction_result["shap_top_features"]
+        ],
     )
 
 
@@ -384,15 +397,16 @@ async def predict(request_body: PredictRequest):
     "/agent/query", response_model=AgentQueryResponse, dependencies=[Depends(require_agent_auth)]
 )
 async def agent_query(request_body: AgentQueryRequest):
+    """Run the LangGraph ReAct threat intelligence agent for a natural language query."""
     from src.agent.graph import run_agent  # noqa: PLC0415
 
     _metrics["agent_requests"] += 1
 
     try:
         result = await asyncio.to_thread(run_agent, request_body.query)
-    except Exception as e:
-        log.error("Agent error", error=str(e))
-        raise HTTPException(status_code=500, detail=f"Agent error: {e}") from e
+    except Exception as exc:
+        log.error("Agent error", error=str(exc))
+        raise HTTPException(status_code=500, detail=f"Agent error: {exc}") from exc
 
     return AgentQueryResponse(**result)
 

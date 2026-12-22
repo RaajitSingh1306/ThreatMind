@@ -23,6 +23,8 @@ log = structlog.get_logger()
 
 
 class Autoencoder(nn.Module):
+    """Symmetric fully-connected autoencoder for benign traffic reconstruction."""
+
     def __init__(self, input_dim: int, latent_dim: int = 64):
         super().__init__()
         self.encoder = nn.Sequential(
@@ -47,10 +49,12 @@ class Autoencoder(nn.Module):
         )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        z = self.encoder(x)
-        return self.decoder(z)
+        """Encode and reconstruct the input feature batch."""
+        latent = self.encoder(x)
+        return self.decoder(latent)
 
     def encode(self, x: torch.Tensor) -> torch.Tensor:
+        """Project the input feature batch into the bottleneck latent space."""
         return self.encoder(x)
 
 
@@ -75,8 +79,8 @@ class AnomalyDetector:
         threshold_percentile: float = 95.0,
     ) -> list[float]:
         """Train on benign-only data and set reconstruction-error threshold."""
-        X_t = torch.FloatTensor(X_benign).to(self.device)
-        dataset = TensorDataset(X_t, X_t)
+        X_tensor = torch.FloatTensor(X_benign).to(self.device)
+        dataset = TensorDataset(X_tensor, X_tensor)
         loader = DataLoader(dataset, batch_size=batch_size, shuffle=True, num_workers=0)
 
         criterion = nn.MSELoss()
@@ -89,8 +93,8 @@ class AnomalyDetector:
             running_loss = 0.0
             for X_batch, _ in loader:
                 optimizer.zero_grad()
-                recon = self.model(X_batch)
-                loss = criterion(recon, X_batch)
+                reconstructed = self.model(X_batch)
+                loss = criterion(reconstructed, X_batch)
                 loss.backward()
                 optimizer.step()
                 running_loss += loss.item() * len(X_batch)
@@ -111,9 +115,9 @@ class AnomalyDetector:
         """Return per-sample MSE reconstruction errors."""
         self.model.eval()
         with torch.no_grad():
-            X_t = torch.FloatTensor(X).to(self.device)
-            recon = self.model(X_t)
-            errors = torch.mean((recon - X_t) ** 2, dim=1).cpu().numpy()
+            X_tensor = torch.FloatTensor(X).to(self.device)
+            reconstructed = self.model(X_tensor)
+            errors = torch.mean((reconstructed - X_tensor) ** 2, dim=1).cpu().numpy()
         return errors
 
     def predict_anomaly(self, X: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -146,6 +150,7 @@ class AnomalyDetector:
         return flags, scores
 
     def save(self, path: str) -> None:
+        """Persist model weights, input dimension, and threshold to disk."""
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         torch.save(
             {
@@ -159,6 +164,7 @@ class AnomalyDetector:
 
     @classmethod
     def load(cls, path: str, device: str | None = None) -> AnomalyDetector:
+        """Load a saved AnomalyDetector checkpoint from disk."""
         checkpoint = torch.load(path, map_location="cpu", weights_only=True)
         detector = cls(input_dim=checkpoint["input_dim"], device=device)
         detector.model.load_state_dict(checkpoint["model_state"])

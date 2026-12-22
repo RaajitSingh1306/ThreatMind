@@ -68,12 +68,14 @@ class DriftDetector:
         n_bins: int = 50,
         kl_threshold: float = DEFAULT_KL_THRESHOLD,
     ) -> DriftDetector:
+        """Create a detector whose baseline histogram is built from reference probabilities."""
         hist = _score_histogram(y_proba_train, n_bins)
         log.info("Drift detector baseline set", n_samples=len(y_proba_train), n_bins=n_bins)
         return cls(hist, n_bins, kl_threshold)
 
     @classmethod
     def load(cls, path: str) -> DriftDetector:
+        """Load a persisted drift detector baseline from a JSON file."""
         data = json.loads(Path(path).read_text())
         return cls(
             baseline_hist=np.array(data["baseline_hist"]),
@@ -82,6 +84,7 @@ class DriftDetector:
         )
 
     def save(self, path: str) -> None:
+        """Persist the baseline histogram and threshold configuration to JSON."""
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         Path(path).write_text(
             json.dumps(
@@ -103,11 +106,11 @@ class DriftDetector:
             return {"kl_divergence": 0.0, "is_drifting": False, "reason": "insufficient data"}
 
         current_hist = _score_histogram(y_proba_window, self.n_bins)
-        kl = kl_divergence(self.baseline_hist, current_hist)
-        is_drifting = kl > self.kl_threshold
+        kl_value = kl_divergence(self.baseline_hist, current_hist)
+        is_drifting = kl_value > self.kl_threshold
 
         result = {
-            "kl_divergence": round(kl, 6),
+            "kl_divergence": round(kl_value, 6),
             "is_drifting": is_drifting,
             "threshold": self.kl_threshold,
             "window_size": len(y_proba_window),
@@ -119,14 +122,15 @@ class DriftDetector:
         if is_drifting:
             log.warning(
                 "DRIFT DETECTED",
-                kl_divergence=round(kl, 6),
+                kl_divergence=round(kl_value, 6),
                 threshold=self.kl_threshold,
                 window=window_label,
             )
         else:
-            log.info("Drift check OK", kl_divergence=round(kl, 6), window=window_label)
+            log.info("Drift check OK", kl_divergence=round(kl_value, 6), window=window_label)
 
         return result
 
     def get_history(self) -> list[dict]:
+        """Return a shallow copy of recorded drift check results."""
         return self._history.copy()

@@ -55,12 +55,12 @@ def ml_inference(features: dict[str, float]) -> dict[str, Any]:
         ):
             return serving_api.predict_flow_sync(features)
 
-        resp = httpx.post(f"{API_BASE}/predict", json={"features": features}, timeout=30)
-        resp.raise_for_status()
-        return resp.json()
-    except Exception as e:
-        log.error("ml_inference error", error=str(e))
-        return {"error": str(e)}
+        response = httpx.post(f"{API_BASE}/predict", json={"features": features}, timeout=30)
+        response.raise_for_status()
+        return response.json()
+    except Exception as exc:
+        log.error("ml_inference error", error=str(exc))
+        return {"error": str(exc)}
 
 
 @tool
@@ -76,9 +76,9 @@ def rag_retrieval(query: str) -> dict[str, Any]:
     try:
         rag = get_threat_rag()
         return rag.answer(query)
-    except Exception as e:
-        log.error("rag_retrieval error", error=str(e))
-        return {"error": str(e), "answer": f"RAG unavailable: {e}"}
+    except Exception as exc:
+        log.error("rag_retrieval error", error=str(exc))
+        return {"error": str(exc), "answer": f"RAG unavailable: {exc}"}
 
 
 @tool
@@ -95,19 +95,23 @@ def nvd_lookup(keyword: str, max_results: int = 5) -> list[dict[str, Any]]:
     headers = {"apiKey": api_key} if api_key else {}
 
     try:
-        resp = requests.get(
+        response = requests.get(
             NVD_BASE,
             params={"keywordSearch": keyword, "resultsPerPage": max_results},
             headers=headers,
             timeout=15,
         )
-        resp.raise_for_status()
-        data = resp.json()
+        response.raise_for_status()
+        data = response.json()
         results = []
-        for v in data.get("vulnerabilities", [])[:max_results]:
-            cve = v.get("cve", {})
-            desc = next(
-                (d["value"] for d in cve.get("descriptions", []) if d.get("lang") == "en"),
+        for vuln_entry in data.get("vulnerabilities", [])[:max_results]:
+            cve = vuln_entry.get("cve", {})
+            description = next(
+                (
+                    desc_entry["value"]
+                    for desc_entry in cve.get("descriptions", [])
+                    if desc_entry.get("lang") == "en"
+                ),
                 "No description",
             )
             metrics = cve.get("metrics", {})
@@ -119,17 +123,17 @@ def nvd_lookup(keyword: str, max_results: int = 5) -> list[dict[str, Any]]:
             results.append(
                 {
                     "cve_id": cve.get("id"),
-                    "description": desc[:400],
+                    "description": description[:400],
                     "cvss_score": score,
                     "published": cve.get("published", "")[:10],
                 }
             )
         log.info("NVD lookup", keyword=keyword, n_results=len(results))
         return results
-    except Exception as e:
-        log.error("nvd_lookup error", error=str(e))
-        return [{"error": str(e)}]
+    except Exception as exc:
+        log.error("nvd_lookup error", error=str(exc))
+        return [{"error": str(exc)}]
 
 
 ALL_TOOLS = [ml_inference, rag_retrieval, nvd_lookup]
-TOOL_MAP = {t.name: t for t in ALL_TOOLS}
+TOOL_MAP = {tool_obj.name: tool_obj for tool_obj in ALL_TOOLS}

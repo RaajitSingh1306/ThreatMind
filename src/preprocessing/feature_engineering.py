@@ -91,9 +91,9 @@ def build_single_feature_vector(
     bytes_denom = total_bytes if total_bytes >= 1.0 else 1.0
     fwd_bytes_denom = fwd_bytes if fwd_bytes >= 1.0 else 1.0
 
-    flow_dur = float(feat_dict.get("flow_duration", 0.0))
-    flow_dur_s = flow_dur / 1e6
-    dur_denom = flow_dur_s if flow_dur_s >= 1e-9 else 1e-9
+    flow_duration = float(feat_dict.get("flow_duration", 0.0))
+    flow_duration_s = flow_duration / 1e6
+    duration_denom = flow_duration_s if flow_duration_s >= 1e-9 else 1e-9
 
     iat_mean = float(feat_dict.get("flow_iat_mean", 0.0))
     iat_std = float(feat_dict.get("flow_iat_std", 0.0))
@@ -103,8 +103,8 @@ def build_single_feature_vector(
         "pkt_asymmetry": (fwd_pkts - bwd_pkts) / pkts_denom,
         "byte_asymmetry": (fwd_bytes - bwd_bytes) / bytes_denom,
         "overall_avg_pkt_size": total_bytes / pkts_denom,
-        "flow_duration_s": flow_dur_s,
-        "total_pkts_per_s": total_pkts / dur_denom,
+        "flow_duration_s": flow_duration_s,
+        "total_pkts_per_s": total_pkts / duration_denom,
         "syn_flag_count_ratio": float(feat_dict.get("syn_flag_count", 0.0)) / pkts_denom,
         "fin_flag_count_ratio": float(feat_dict.get("fin_flag_count", 0.0)) / pkts_denom,
         "rst_flag_count_ratio": float(feat_dict.get("rst_flag_count", 0.0)) / pkts_denom,
@@ -113,10 +113,10 @@ def build_single_feature_vector(
         "fwd_header_ratio": float(feat_dict.get("fwd_header_len", 0.0)) / fwd_bytes_denom,
     }
 
-    arr = np.empty((1, len(feature_names)), dtype=np.float32)
+    feature_vector = np.empty((1, len(feature_names)), dtype=np.float32)
     for i, name in enumerate(feature_names):
-        val = derived[name] if name in derived else float(feat_dict.get(name, 0.0))
-        if not np.isfinite(val):
-            val = 0.0
-        arr[0, i] = val
-    return arr
+        feature_value = derived[name] if name in derived else float(feat_dict.get(name, 0.0))
+        if not np.isfinite(feature_value):
+            feature_value = 0.0
+        feature_vector[0, i] = feature_value
+    return feature_vector

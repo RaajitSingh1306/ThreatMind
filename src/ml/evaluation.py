@@ -63,7 +63,7 @@ def evaluate_classifier(
     f1 = float(f1_score(y_true, y_pred, average="macro", zero_division=0))
 
     # Classification report
-    target_names = [label_names.get(c, f"Class_{c}") for c in classes]
+    target_names = [label_names.get(class_id, f"Class_{class_id}") for class_id in classes]
     report = classification_report(
         y_true,
         y_pred,
@@ -104,11 +104,11 @@ def evaluate_anomaly_detector(
     from sklearn.metrics import precision_recall_curve, roc_auc_score
 
     auc = roc_auc_score(y_true_binary, anomaly_scores)
-    prec, rec, thresholds = precision_recall_curve(y_true_binary, anomaly_scores)
-    f1s = 2 * prec * rec / (prec + rec + 1e-8)
-    best_idx = np.argmax(f1s)
-    best_f1 = f1s[best_idx]
-    best_threshold = thresholds[best_idx] if best_idx < len(thresholds) else 0.5
+    precision, recall, thresholds = precision_recall_curve(y_true_binary, anomaly_scores)
+    f1_scores = 2 * precision * recall / (precision + recall + 1e-8)
+    best_index = np.argmax(f1_scores)
+    best_f1 = f1_scores[best_index]
+    best_threshold = thresholds[best_index] if best_index < len(thresholds) else 0.5
 
     log.info(
         "Anomaly detector metrics",
@@ -119,7 +119,7 @@ def evaluate_anomaly_detector(
 
     # Plot PR curve
     fig, ax = plt.subplots(figsize=(7, 5))
-    ax.plot(rec, prec, color="steelblue", lw=2)
+    ax.plot(recall, precision, color="steelblue", lw=2)
     ax.set_xlabel("Recall")
     ax.set_ylabel("Precision")
     ax.set_title(f"Anomaly Detector PR Curve (AUC={auc:.3f})")
