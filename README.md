@@ -49,7 +49,9 @@ Threshold calibrated to 5% benign FPR on a 15% Mon–Thu validation slice. Test 
 | `xgb_binary` | 0.8462 | 0.6984 | 0.3796 | 0.0736 | 0.5022 |
 | `autoencoder` (benign-only) | 0.8132 | 0.6814 | 0.3800 | 0.1229 | 0.4749 |
 
-Friday detection rate by unseen family (at the 5% Mon–Thu benign-FPR threshold): `DDoS` **79.4%** (`lgb`) / **64.0%** (`ae`), `Bot` **1.4%** / **2.4%**, `PortScan` **1.1%** / **1.8%**. Unseen non-volumetric attacks are largely missed.
+Friday detection rate by unseen family (at the 5% Mon–Thu benign-FPR threshold): `DDoS` **79.4%** (`lgb`) / **64.0%** (`ae`), `Bot` **1.4%** / **2.4%**, `PortScan` **1.1%** / **1.8%**. **Unseen-attack detection mostly fails outside DDoS** (with a `7.8%` benign false-positive rate).
+
+**What the API serves:** `models/pipeline.joblib` is the **binary** `lgb_binary` model (`0 = BENIGN`, `1 = ATTACK`, selected by prior convention — LightGBM was already the default served family with fast `TreeExplainer` SHAP — not chosen by comparing Friday test scores). `POST /predict` maps class `1` to `"ATTACK"` when `_classes == [0, 1]`, and `TreeSHAP` explains the binary `ATTACK` vs `BENIGN` log-odds. All `30` offline/integration tests pass (`pytest -q`).
 
 ### Secondary: 70/30 within-day row order (per-class scores)
 

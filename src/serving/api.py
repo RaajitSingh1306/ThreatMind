@@ -250,7 +250,8 @@ def predict_flow_sync(feat_dict: dict[str, float]) -> dict[str, Any]:
     best_index = int(np.argmax(y_proba))
     y_pred = _classes[best_index] if _classes else best_index
     confidence = float(y_proba[best_index])
-    label = _label_names.get(int(y_pred), f"CLASS_{y_pred}")
+    label_map = {0: "BENIGN", 1: "ATTACK"} if _classes == [0, 1] else _label_names
+    label = label_map.get(int(y_pred), f"CLASS_{y_pred}")
     _proba_window.append(y_proba)
 
     # 3. Single Autoencoder pass returning both flag and score
