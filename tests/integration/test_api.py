@@ -114,3 +114,21 @@ class TestSOCUIAndDriftEndpoints:
         body = resp.json()
         assert "kl_divergence" in body
         assert "is_drifting" in body
+
+    def test_binary_class_1_maps_to_attack(self, client, monkeypatch):
+        """When serving a binary model (_classes == [0, 1]), class 1 must map to ATTACK, not DoS Hulk."""
+        import numpy as np
+        import src.serving.api as api_mod
+
+        class _FakeBinaryClf:
+            def predict_proba(self, X):
+                return np.array([[0.1, 0.9]])
+
+        monkeypatch.setattr(api_mod, "_classes", [0, 1])
+        monkeypatch.setattr(api_mod, "_served_clf", _FakeBinaryClf())
+        resp = client.post("/predict", json={"features": {"flow_duration": 44.0}})
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["prediction"] == "ATTACK"
+        if "class_id" in body:
+            assert body["class_id"] == 1
