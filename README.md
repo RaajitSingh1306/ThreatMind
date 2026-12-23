@@ -10,8 +10,8 @@ SOC analysts face thousands of daily network alerts with little context explaini
 
 ## Dataset
 
-- **Flow dataset:** CICIDS2017 (`MachineLearningCSV`, captured 3–7 July 2017), ~2.83M rows (2,827,876 after cleaning), 89 features (including 11 engineered).
-- **Target:** 15 classes (`BENIGN` + 14 attack families).
+- **Flow dataset:** CICIDS2017 (`MachineLearningCSV`, captured 3–7 July 2017), ~2.83M raw rows (`2,827,876` after cleaning → **`2,519,404`** after exact + conflicting-label deduplication), **78 features** in the served model (after dropping `destination_port` and redundant zero-variance columns, including 11 engineered).
+- **Target:** Binary attack vs benign (`0 = BENIGN`, `1 = ATTACK`, headline Mon–Thu → Fri served model) and 15 classes (`BENIGN` + 14 attack families, secondary 70/30 per-class evaluation).
 - **RAG corpus:** Local 18-entry curated CVE/advisory JSON (`data/cve_corpus/threat_intelligence_cves.json`).
 - **License:** CICIDS2017 academic/research terms (University of New Brunswick / Kaggle). Verify terms before redistribution.
 
