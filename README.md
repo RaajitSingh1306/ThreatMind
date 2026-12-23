@@ -1,6 +1,6 @@
 # ThreatMind — Cybersecurity Threat Intelligence Platform
 
-**Status:** Partial   ·   **Demo:** none (runs locally at `http://localhost:8000/ui`; AWS deployment is designed only)
+**Status:** Partial   ·   **Demo:** none (runs locally at `http://localhost:8000/ui`; AWS deployment is designed only)   ·   **Repo:** [GitHub](https://github.com/RaajitSingh1306/ThreatMind)
 
 Classifies network flows, flags anomalies via a benign-only PyTorch Autoencoder, explains alerts with exact `TreeSHAP`, and grounds incident triage in a local 18-entry CVE ChromaDB corpus. **Headline (deduplicated CICIDS2017, no `destination_port`, Mon–Thu train → Fri unseen-attack binary test, 614,846 flows):** served **`lgb_binary` reaches ROC-AUC `0.8855`, PR-AUC `0.8189`, F1 `0.5767`** (recall `0.4618`, Fri benign FPR `0.0780`; catches `79.4%` of unseen `DDoS` but only `1.4%` of `Bot` and `1.1%` of `PortScan`). The benign-only autoencoder reaches **ROC-AUC `0.8132`** (`0.4749` F1). See [Honest Retrain Results](#honest-retrain-results-deduplicated-no-destination_port) below.
 
