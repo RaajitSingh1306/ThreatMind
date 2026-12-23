@@ -20,6 +20,8 @@ env/
 # Data — never commit raw or processed data
 data/raw/
 data/processed/
+data/*.csv
+*.pcap_ISCX.csv
 data/rag_testset.json
 archive/
 
