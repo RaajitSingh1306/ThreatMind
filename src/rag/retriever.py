@@ -35,7 +35,9 @@ def _get_llm_client():
         model = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
 
         def chat(messages: list[dict]) -> str:
-            response = client.chat.completions.create(model=model, messages=messages, max_tokens=1024)
+            response = client.chat.completions.create(
+                model=model, messages=messages, max_tokens=1024
+            )
             return response.choices[0].message.content
 
         return chat

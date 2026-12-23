@@ -6,11 +6,15 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import os
-import numpy as np, pandas as pd, joblib
+
+import joblib
+import numpy as np
+import pandas as pd
 from sklearn.metrics import roc_auc_score
-from src.ml.train import get_feature_matrix
-from src.ml.pipeline import LABEL_NAMES
+
 from src.ml.autoencoder import AnomalyDetector
+from src.ml.pipeline import LABEL_NAMES
+from src.ml.train import get_feature_matrix
 
 val_df = pd.read_parquet("data/processed/val.parquet")
 X, y, _ = get_feature_matrix(val_df)

@@ -2,10 +2,10 @@
 
 import json
 import os
-from pathlib import Path
 import platform
 import sys
 import time
+from pathlib import Path
 
 import numpy as np
 import pandas as pd

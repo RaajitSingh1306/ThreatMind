@@ -234,7 +234,9 @@ def run_transforms(
         log.error("No CSV files found", input_dir=str(input_path))
         sys.exit(1)
 
-    log.info("Found CSV files", count=len(csv_files), files=[csv_file.name for csv_file in csv_files])
+    log.info(
+        "Found CSV files", count=len(csv_files), files=[csv_file.name for csv_file in csv_files]
+    )
 
     frames: list[pd.DataFrame] = []
     for csv_file in csv_files:
