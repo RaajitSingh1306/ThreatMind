@@ -112,7 +112,7 @@ def make_lgb(binary: bool = False) -> Pipeline:
     return Pipeline([
         ("imputer", SimpleImputer(strategy="median")),
         ("scaler", StandardScaler()),
-        ("clf", clf),
+        ("classifier", clf),
     ])
 
 
@@ -130,7 +130,7 @@ def make_xgb(binary: bool = False) -> Pipeline:
     return Pipeline([
         ("imputer", SimpleImputer(strategy="median")),
         ("scaler", StandardScaler()),
-        ("clf", clf),
+        ("classifier", clf),
     ])
 
 
