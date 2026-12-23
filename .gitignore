@@ -23,12 +23,12 @@ data/processed/
 data/rag_testset.json
 archive/
 
-# Models
-models/
+# Models (keep committed retrained artifacts for fresh clones)
+models/*
+!models/pipeline.joblib
+!models/autoencoder.pt
+!models/feature_names.json
 *.pkl
-*.joblib
-*.pt
-*.pth
 *.mar
 
 # MLflow

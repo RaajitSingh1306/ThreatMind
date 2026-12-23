@@ -2,7 +2,7 @@
 
 **Status:** Partial   ·   **Demo:** none (runs locally at `http://localhost:8000/ui`; AWS deployment is designed only)
 
-Classifies network flows across 15 attack categories, flags anomalies via a benign-only PyTorch Autoencoder, explains alerts with exact `TreeSHAP`, and grounds incident triage in a local 18-entry CVE ChromaDB corpus. On CICIDS2017 validation (`565,576` flows), served **`LightGBM` reaches 0.897 Macro F1** (`0.999` weighted F1) vs **`0.878`** for the XGBoost+LightGBM soft vote; the autoencoder reaches **`0.875` ROC-AUC** (`0.557` F1 at the 95th-percentile threshold).
+Classifies network flows, flags anomalies via a benign-only PyTorch Autoencoder, explains alerts with exact `TreeSHAP`, and grounds incident triage in a local 18-entry CVE ChromaDB corpus. **Headline (deduplicated CICIDS2017, no `destination_port`, Mon–Thu train → Fri unseen-attack binary test, 614,846 flows):** served **`lgb_binary` reaches ROC-AUC `0.8855`, PR-AUC `0.8189`, F1 `0.5767`** (recall `0.4618`, Fri benign FPR `0.0780`; catches `79.4%` of unseen `DDoS` but only `1.4%` of `Bot` and `1.1%` of `PortScan`). The benign-only autoencoder reaches **ROC-AUC `0.8132`** (`0.4749` F1). See [Honest Retrain Results](#honest-retrain-results-deduplicated-no-destination_port) below.
 
 ## Problem
 
@@ -17,9 +17,10 @@ SOC analysts face thousands of daily network alerts with little context explaini
 
 ## Data transformations
 
-- **Preprocessing** (`src/preprocessing/spark_transforms.py`): cleaning and 11 derived flow features (`feature_engineering.py`). Exact + conflicting-label deduplication was later added to `spark_transforms.py` (not yet reflected in the saved checkpoint).
-- **Split:** Random 80/20 shuffle (`random_state=42`): 2,262,300 train / 565,576 validation.
-- **Leakage caveats:** Saved checkpoint scores retain duplicate flows from before deduplication was added, and `destination_port` is included as a feature.
+- **Preprocessing** (`scripts/retrain_honest.py`, `src/preprocessing/spark_transforms.py`): exact + conflicting-label deduplication removed **308,472** rows (`2,827,876 → 2,519,404`), dropped `destination_port` and redundant zero-variance columns, and added 11 derived flow features (`78` features total).
+- **Headline split:** Day-based **Mon–Thu train → Fri test** (binary attack vs benign; Friday's `DDoS`, `PortScan`, and `Bot` are unseen attack families).
+- **Secondary split:** **70/30 within-day row order** (no `Timestamp` column in CSVs) for per-class scores; 9 of 15 classes landed entirely or `< 20` on one side and are excluded from Macro F1.
+- **Remaining caveat:** CICIDS2017 MachineLearningCSV files contain no `Timestamp` column, so within-day ordering relies on row position.
 
 ## Data limitations
 
@@ -32,6 +33,31 @@ SOC analysts face thousands of daily network alerts with little context explaini
 - **Baselines:** XGBoost (`0.875` Macro F1) and equal XGBoost+LightGBM soft vote (`0.878`).
 - **Final served models:** **`LightGBM`** (`0.897` Macro F1, default served model) + benign-only **PyTorch Autoencoder** (`FC 256→128→64→128→256→N`, 95th-percentile benign threshold).
 - **Why chosen:** LightGBM outperformed the soft vote, supports fast cached `TreeExplainer` SHAP attributions (`15.9 ms` p50 end-to-end `/predict`), and the autoencoder requires no attack labels.
+
+## Honest Retrain Results (deduplicated, no `destination_port`)
+
+_Generated from `reports/honest_retrain.json` via `python scripts/retrain_honest.py` (`2,827,876 → 2,519,404` rows after removing `308,472` exact/conflicting duplicates; `78` features; `models/pipeline.joblib` and `models/autoencoder.pt` are committed so a fresh clone can serve without retraining)._
+
+### Headline: Mon–Thu train → Fri test (unseen attacks, binary attack vs benign)
+
+Threshold calibrated to 5% benign FPR on a 15% Mon–Thu validation slice. Test set: `614,846` Friday flows (`220,089` attacks, `394,757` benign).
+
+| Model | ROC-AUC | PR-AUC | Recall (Fri) | Benign FPR (Fri) | F1 (Fri) |
+| --- | :---: | :---: | :---: | :---: | :---: |
+| **`lgb_binary` (served)** | **0.8855** | **0.8189** | 0.4618 | 0.0780 | **0.5767** |
+| `soft_vote` (LGB + XGB) | 0.8598 | 0.7922 | 0.3880 | 0.0752 | 0.5095 |
+| `xgb_binary` | 0.8462 | 0.6984 | 0.3796 | 0.0736 | 0.5022 |
+| `autoencoder` (benign-only) | 0.8132 | 0.6814 | 0.3800 | 0.1229 | 0.4749 |
+
+Friday detection rate by unseen family (at the 5% Mon–Thu benign-FPR threshold): `DDoS` **79.4%** (`lgb`) / **64.0%** (`ae`), `Bot` **1.4%** / **2.4%**, `PortScan` **1.1%** / **1.8%**. Unseen non-volumetric attacks are largely missed.
+
+### Secondary: 70/30 within-day row order (per-class scores)
+
+Because CICIDS2017 CSVs have no `Timestamp` column, row order was checked first. **9 of 15 classes** had `< 20` rows on one side and are excluded from Macro F1: `DoS Hulk` (172,717 / 0), `FTP-Patator` (5,931 / 0), `DoS slowloris` (5,384 / 0), `DoS Slowhttptest` (5,228 / 0), `Web Attack - Brute Force` (1,470 / 0), `Web Attack - XSS` (652 / 0), `Web Attack - Sql Injection` (21 / 0), `Infiltration` (32 / 4), `Heartbleed` (0 / 11).
+
+Across the **6 qualifying classes** (`BENIGN`, `PortScan`, `DDoS`, `DoS GoldenEye`, `SSH-Patator`, `Bot`):
+- **`XGBoost`:** Macro F1 **`0.7954`**, Weighted F1 **`0.9943`** (`BENIGN 0.9973`, `PortScan 0.9988`, `DDoS 0.9989`, `DoS GoldenEye 0.7962`, `SSH-Patator 0.9813`, `Bot 0.0000`).
+- `LightGBM` / `soft_vote`: Macro F1 `0.1650`, Weighted F1 `0.8714` (collapsed under untuned default multiclass settings).
 
 ## System design and implementation
 
