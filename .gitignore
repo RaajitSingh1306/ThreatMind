@@ -30,6 +30,7 @@ models/*
 !models/pipeline.joblib
 !models/autoencoder.pt
 !models/feature_names.json
+!models/decision_threshold.json
 *.pkl
 *.mar
 

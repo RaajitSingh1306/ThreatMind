@@ -1,0 +1,6 @@
+{
+  "threshold": 2.9e-05,
+  "calibration": "5% benign FPR on Mon-Thu validation slice (n=285,684)",
+  "positive_class": 1,
+  "positive_label": "ATTACK"
+}

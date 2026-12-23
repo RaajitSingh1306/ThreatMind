@@ -1,6 +1,9 @@
 """Generate `reports/api_sample.json` and patch the README sample payload block."""
 
-import json, os, sys, platform
+import json
+import os
+import platform
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -112,7 +115,7 @@ if (
     or text.count(end_marker) != 1
     or text.index(start_marker) > text.index(end_marker)
 ):
-    print("MISSING / NOT-UNIQUE anchors; README not written")
+    print("ERROR: missing or non-unique README anchors; README not written")
     sys.exit(1)
 start_idx, end_idx = text.index(start_marker), text.index(end_marker)
 updated_text = text[:start_idx] + payload_md + text[end_idx:]
@@ -122,6 +125,6 @@ else:
     Path(README).write_bytes(
         (updated_text.replace("\n", "\r\n") if crlf else updated_text).encode("utf-8")
     )
-    print("PATCHED README sample block")
+    print("UPDATED README sample block")
 print("parity:", record["parity"])
 print("wrote", OUT)

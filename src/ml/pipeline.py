@@ -163,7 +163,9 @@ def get_shap_top_features(
     if hasattr(classifier, "estimators_") and hasattr(classifier, "estimators"):
         name_to_fitted = {
             name: fitted
-            for (name, _), fitted in zip(classifier.estimators, classifier.estimators_, strict=False)
+            for (name, _), fitted in zip(
+                classifier.estimators, classifier.estimators_, strict=False
+            )
         }
         tree_model = name_to_fitted.get(member) or name_to_fitted["xgb"]
     else:
@@ -184,15 +186,20 @@ def get_shap_top_features(
     if shap_array.ndim == 3 and class_index is not None:
         mean_shap_1d = shap_array[0, :, class_index]  # signed SHAP for the predicted class
     elif shap_array.ndim == 3:
-        # (n_samples, n_features, n_classes) → mean |shap| across classes
-        mean_shap_1d = np.mean(np.abs(shap_array[0]), axis=-1)  # shape: (n_features,)
+        # (n_samples, n_features, n_classes) → signed SHAP for class 1 (ATTACK) when binary, else mean |shap|
+        if shap_array.shape[-1] == 2:
+            mean_shap_1d = shap_array[0, :, 1]
+        else:
+            mean_shap_1d = np.mean(np.abs(shap_array[0]), axis=-1)
     elif shap_array.ndim == 2:
-        mean_shap_1d = np.abs(shap_array[0])  # shape: (n_features,)
+        # Binary classifier: preserve signed log-odds contribution toward class 1 (ATTACK)
+        mean_shap_1d = shap_array[0]
+    elif isinstance(shap_values, (list, tuple)) and len(shap_values) == 2:
+        # Older SHAP list API for binary classifiers: index 1 is positive class (ATTACK)
+        idx = class_index if class_index is not None else 1
+        mean_shap_1d = np.asarray(shap_values[idx])[0]
     else:
-        # list of (n_samples, n_features) arrays — old SHAP API
-        shap_stack = np.stack(
-            [np.abs(class_shap[0]) for class_shap in shap_values], axis=-1
-        )  # (n_features, n_classes)
+        shap_stack = np.stack([np.abs(class_shap[0]) for class_shap in shap_values], axis=-1)
         mean_shap_1d = np.mean(shap_stack, axis=-1)
 
     assert mean_shap_1d.ndim == 1, f"Expected 1D mean_shap, got shape {mean_shap_1d.shape}"

@@ -63,6 +63,7 @@ _detector = None
 _label_names: dict[int, str] = {}
 _explainer = None  # cached TreeExplainer for _served_clf
 _drift_detector: DriftDetector | None = None
+_decision_threshold: float = 0.5
 _proba_window: deque[np.ndarray] = deque(maxlen=500)
 _latency_window: deque[float] = deque(maxlen=1000)
 _agent_rate_window: deque[float] = deque(maxlen=120)
@@ -117,7 +118,7 @@ def _resolve_preferred_member(model_dir: str) -> str:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Load pipeline, autoencoder, SHAP explainer, and drift detector on startup."""
-    global _pipeline, _prep, _served_clf, _served_name, _classes
+    global _pipeline, _prep, _served_clf, _served_name, _classes, _decision_threshold
     global _feature_names, _detector, _label_names, _explainer, _drift_detector
 
     model_dir = os.getenv("MODEL_DIR", "models")
@@ -152,6 +153,14 @@ async def lifespan(app: FastAPI):
     feat_path = Path(model_dir) / "feature_names.json"
     if feat_path.exists():
         _feature_names = json.loads(feat_path.read_text(encoding="utf-8"))
+
+    thresh_path = Path(model_dir) / "decision_threshold.json"
+    if thresh_path.exists():
+        _decision_threshold = float(
+            json.loads(thresh_path.read_text(encoding="utf-8")).get("threshold", 0.5)
+        )
+    else:
+        _decision_threshold = 0.5
 
     ae_path = Path(model_dir) / "autoencoder.pt"
     if ae_path.exists():
@@ -199,9 +208,9 @@ app = FastAPI(
 
 cors_origins = [
     origin.strip()
-    for origin in os.getenv(
-        "CORS_ORIGINS", "http://localhost:8000,http://127.0.0.1:8000"
-    ).split(",")
+    for origin in os.getenv("CORS_ORIGINS", "http://localhost:8000,http://127.0.0.1:8000").split(
+        ","
+    )
     if origin.strip()
 ]
 app.add_middleware(
@@ -245,13 +254,19 @@ def predict_flow_sync(feat_dict: dict[str, float]) -> dict[str, Any]:
     # 1. Transform once through imputer + scaler
     X_scaled = _prep.transform(X).astype(np.float32)
 
-    # 2. Single probability pass + argmax (no duplicate .predict() call)
+    # 2. Single probability pass (binary models use the calibrated validation threshold)
     y_proba = np.asarray(_served_clf.predict_proba(X_scaled))[0]
-    best_index = int(np.argmax(y_proba))
-    y_pred = _classes[best_index] if _classes else best_index
-    confidence = float(y_proba[best_index])
-    label_map = {0: "BENIGN", 1: "ATTACK"} if _classes == [0, 1] else _label_names
-    label = label_map.get(int(y_pred), f"CLASS_{y_pred}")
+    if _classes == [0, 1] and len(y_proba) >= 2:
+        p_attack = float(y_proba[1])
+        y_pred = 1 if p_attack >= _decision_threshold else 0
+        best_index = y_pred
+        confidence = p_attack if y_pred == 1 else float(y_proba[0])
+        label = "ATTACK" if y_pred == 1 else "BENIGN"
+    else:
+        best_index = int(np.argmax(y_proba))
+        y_pred = _classes[best_index] if _classes else best_index
+        confidence = float(y_proba[best_index])
+        label = _label_names.get(int(y_pred), f"CLASS_{y_pred}")
     _proba_window.append(y_proba)
 
     # 3. Single Autoencoder pass returning both flag and score

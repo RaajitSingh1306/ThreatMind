@@ -81,6 +81,24 @@ class TestSHAP:
             assert "value" in item
             assert "shap" in item
 
+    def test_binary_shap_preserves_sign(self):
+        from src.ml.pipeline import build_pipeline, get_shap_top_features
+
+        X, y = _make_synthetic_data(n_samples=120, n_classes=2)
+        feature_names = [f"feature_{i}" for i in range(X.shape[1])]
+        pipeline = build_pipeline(n_classes=2)
+        pipeline.fit(X, y)
+
+        pos = get_shap_top_features(pipeline, X[y == 1][:1], feature_names, top_n=5)
+        neg = get_shap_top_features(pipeline, X[y == 0][:1], feature_names, top_n=5)
+        all_shaps = [item["shap"] for item in pos + neg]
+        assert any(
+            val < 0 for val in all_shaps
+        ), f"Expected signed negative SHAP values, got {all_shaps}"
+        assert any(
+            val > 0 for val in all_shaps
+        ), f"Expected signed positive SHAP values, got {all_shaps}"
+
 
 class TestDeduplicationAndFastFeatures:
     def test_deduplicate_cicids_removes_exact_and_conflicting_rows(self):
